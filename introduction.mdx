@@ -1,0 +1,63 @@
+---
+title: "Introduction"
+description: "A collection of optimized compression algorithms for Go, offering drop-in replacements for the standard library and high-performance alternatives."
+---
+
+`klauspost/compress` provides a suite of compression and decompression packages for Go. The packages are designed as drop-in replacements for standard library packages, delivering roughly 2x the speed of `compress/gzip` and related packages, as well as novel algorithms like zstd and S2 for workloads that need even higher throughput or compression ratios.
+
+## Packages
+
+<CardGroup cols={2}>
+  <Card title="zstd" icon="bolt" href="/packages/zstd">
+    Zstandard compression and decompression in pure Go. Offers a wide range of compression/speed trade-offs and a very fast decoder.
+  </Card>
+  <Card title="S2" icon="gauge-high" href="/packages/s2">
+    High-performance replacement for Snappy. Designed for maximum throughput with concurrent stream compression and decompression.
+  </Card>
+  <Card title="gzip / flate / zip" icon="file-zipper" href="/packages/deflate-gzip-zip">
+    Optimized drop-in replacements for `compress/gzip`, `compress/flate`, `archive/zip`, and `compress/zlib`. Typically 2x faster than the standard library.
+  </Card>
+  <Card title="snappy" icon="arrows-left-right" href="/packages/snappy">
+    Drop-in replacement for `github.com/golang/snappy` with better compression and support for concurrent streams.
+  </Card>
+  <Card title="gzhttp" icon="globe" href="/packages/gzhttp">
+    HTTP server and client wrappers that transparently handle gzip and zstd encoding and decoding on requests and responses.
+  </Card>
+</CardGroup>
+
+## All packages and import paths
+
+| Package | Import path | Description |
+|---------|-------------|-------------|
+| zstd | `github.com/klauspost/compress/zstd` | Zstandard compression and decompression |
+| S2 | `github.com/klauspost/compress/s2` | High-throughput Snappy-compatible compression |
+| gzip | `github.com/klauspost/compress/gzip` | Drop-in replacement for `compress/gzip` |
+| flate | `github.com/klauspost/compress/flate` | Drop-in replacement for `compress/flate` |
+| zip | `github.com/klauspost/compress/zip` | Drop-in replacement for `archive/zip` |
+| zlib | `github.com/klauspost/compress/zlib` | Drop-in replacement for `compress/zlib` |
+| snappy | `github.com/klauspost/compress/snappy` | Drop-in replacement for `github.com/golang/snappy` |
+| gzhttp | `github.com/klauspost/compress/gzhttp` | HTTP compression middleware |
+| huff0 | `github.com/klauspost/compress/huff0` | Raw Huffman entropy encoding |
+| fse | `github.com/klauspost/compress/fse` | Finite State Entropy encoding |
+
+## Go version support
+
+This package supports the current Go release and the two previous releases. The module requires Go 1.24 as declared in `go.mod`.
+
+## Build tags
+
+Two build tags let you adjust how the package is compiled:
+
+- **`nounsafe`** — disables all use of the `unsafe` package across every sub-package. Use this when your project's security policy or tooling prohibits unsafe pointer operations.
+- **`noasm`** — disables all assembly optimizations across every sub-package. Useful for cross-compilation targets that lack assembly support or for debugging.
+
+```bash
+# Build without unsafe
+go build -tags nounsafe ./...
+
+# Build without assembly
+go build -tags noasm ./...
+
+# Combine both
+go build -tags "nounsafe noasm" ./...
+```

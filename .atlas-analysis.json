@@ -1,0 +1,77 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "klauspost/compress",
+  "projectDescription": "A collection of optimized Go compression packages providing drop-in replacements for standard library deflate/gzip/zip/zlib, plus high-performance zstd, S2/Snappy, and HTTP middleware.",
+  "theme": "palm",
+  "primaryColor": "#74d7ed",
+  "lightColor": "#38484e",
+  "darkColor": "#d8e0df",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Compression Packages",
+            "pages": [
+              "packages/zstd",
+              "packages/s2",
+              "packages/deflate-gzip-zip",
+              "packages/snappy",
+              "packages/gzhttp"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/dictionaries",
+              "advanced/entropy-coding",
+              "advanced/performance-tuning",
+              "advanced/build-tags"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "reference/benchmarks",
+              "reference/changelog",
+              "reference/migration"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Drop-in replacement for standard library gzip, zlib, zip, and flate packages with ~2x speed improvement",
+    "Pure Go zstandard (zstd) compression and decompression with multiple compression levels",
+    "S2 compression: high-throughput Snappy-compatible format with concurrent stream support",
+    "Snappy drop-in replacement with better compression and concurrent stream support",
+    "gzhttp middleware for transparent gzip/zstd HTTP request and response compression",
+    "Dictionary support for zstd and S2 for better compression of similar data",
+    "Assembly optimizations for amd64 and arm64 architectures",
+    "huff0 and FSE implementations for raw entropy encoding",
+    "Compressibility estimation utilities"
+  ],
+  "publicApiSurface": [
+    "github.com/klauspost/compress/zstd - NewWriter, NewReader, Encoder, Decoder, EncodeAll, DecodeAll",
+    "github.com/klauspost/compress/s2 - NewWriter, NewReader, Encode, Decode, EncodeBetter, EncodeBest",
+    "github.com/klauspost/compress/gzip - NewWriter, NewReader (stdlib drop-in)",
+    "github.com/klauspost/compress/flate - NewWriter, NewReader, StatelessDeflate (stdlib drop-in)",
+    "github.com/klauspost/compress/zip - OpenReader, NewWriter (stdlib drop-in)",
+    "github.com/klauspost/compress/zlib - NewWriter, NewReader (stdlib drop-in)",
+    "github.com/klauspost/compress/snappy - NewWriter, NewReader (golang/snappy drop-in)",
+    "github.com/klauspost/compress/gzhttp - GzipHandler, Transport, NewWrapper",
+    "github.com/klauspost/compress/huff0 - Compress1X, Decompress1X, Compress4X, Decompress4X",
+    "github.com/klauspost/compress/fse - Compress, Decompress",
+    "github.com/klauspost/compress - Estimate, ShannonEntropyBits"
+  ]
+}

@@ -1,0 +1,370 @@
+---
+title: "Migration Guide"
+description: "How to migrate from the standard library and other compression packages to klauspost/compress."
+---
+
+## Overview
+
+Most packages in `klauspost/compress` are designed as **drop-in replacements** for their standard library or third-party counterparts. In the majority of cases, the only change required is updating the import path.
+
+<Note>
+The packages implement the same public API as their upstream equivalents. You can continue to use the original Go documentation for API reference: [gzip](https://pkg.go.dev/compress/gzip), [flate](https://pkg.go.dev/compress/flate), [zlib](https://pkg.go.dev/compress/zlib), [zip](https://pkg.go.dev/archive/zip).
+</Note>
+
+## Go version compatibility
+
+This module supports the current Go release and the two previous versions. Use `go get github.com/klauspost/compress@latest` to add it to your project.
+
+```bash
+go get github.com/klauspost/compress@latest
+```
+
+## Build tags
+
+| Tag | Effect |
+|-----|--------|
+| `nounsafe` | Disable all use of the `unsafe` package |
+| `noasm` | Disable all assembly across all packages |
+
+---
+
+## Migrating from `compress/gzip`
+
+Change the import path. The API is identical.
+
+<CodeGroup>
+
+```go before.go
+import "compress/gzip"
+
+func compress(in io.Reader, out io.Writer) error {
+    w := gzip.NewWriter(out)
+    defer w.Close()
+    _, err := io.Copy(w, in)
+    return err
+}
+
+func decompress(in io.Reader) (io.ReadCloser, error) {
+    return gzip.NewReader(in)
+}
+```
+
+```go after.go
+import "github.com/klauspost/compress/gzip"
+
+func compress(in io.Reader, out io.Writer) error {
+    w := gzip.NewWriter(out)
+    defer w.Close()
+    _, err := io.Copy(w, in)
+    return err
+}
+
+func decompress(in io.Reader) (io.ReadCloser, error) {
+    return gzip.NewReader(in)
+}
+```
+
+</CodeGroup>
+
+<Tip>
+Typical compression speed is approximately 2x faster than the stdlib package. No code changes are required beyond the import path.
+</Tip>
+
+---
+
+## Migrating from `compress/flate`
+
+<CodeGroup>
+
+```go before.go
+import "compress/flate"
+
+func compress(out io.Writer, level int) (io.WriteCloser, error) {
+    return flate.NewWriter(out, level)
+}
+
+func decompress(in io.Reader) io.ReadCloser {
+    return flate.NewReader(in)
+}
+```
+
+```go after.go
+import "github.com/klauspost/compress/flate"
+
+func compress(out io.Writer, level int) (io.WriteCloser, error) {
+    return flate.NewWriter(out, level)
+}
+
+func decompress(in io.Reader) io.ReadCloser {
+    return flate.NewReader(in)
+}
+```
+
+</CodeGroup>
+
+For scenarios where you need many thousands of concurrent, low-activity compressors, you can opt into stateless compression to avoid keeping state between writes:
+
+```go
+import "github.com/klauspost/compress/gzip"
+
+// Use level -3 (gzip.StatelessCompression) to enable stateless mode.
+w, err := gzip.NewWriterLevel(out, gzip.StatelessCompression)
+```
+
+---
+
+## Migrating from `archive/zip`
+
+<CodeGroup>
+
+```go before.go
+import "archive/zip"
+
+func openZip(name string) (*zip.ReadCloser, error) {
+    return zip.OpenReader(name)
+}
+
+func createZip(out io.Writer) *zip.Writer {
+    return zip.NewWriter(out)
+}
+```
+
+```go after.go
+import "github.com/klauspost/compress/zip"
+
+func openZip(name string) (*zip.ReadCloser, error) {
+    return zip.OpenReader(name)
+}
+
+func createZip(out io.Writer) *zip.Writer {
+    return zip.NewWriter(out)
+}
+```
+
+</CodeGroup>
+
+<Note>
+The `zip` package is kept in sync with upstream Go stdlib changes. It also supports registering custom (de)compressors per file, including zstd compression inside zip archives.
+</Note>
+
+---
+
+## Migrating from `compress/zlib`
+
+<CodeGroup>
+
+```go before.go
+import "compress/zlib"
+
+func compress(out io.Writer) (io.WriteCloser, error) {
+    return zlib.NewWriter(out)
+}
+
+func decompress(in io.Reader) (io.ReadCloser, error) {
+    return zlib.NewReader(in)
+}
+```
+
+```go after.go
+import "github.com/klauspost/compress/zlib"
+
+func compress(out io.Writer) (io.WriteCloser, error) {
+    return zlib.NewWriter(out)
+}
+
+func decompress(in io.Reader) (io.ReadCloser, error) {
+    return zlib.NewReader(in)
+}
+```
+
+</CodeGroup>
+
+---
+
+## Migrating from `github.com/golang/snappy`
+
+The `snappy` package is a drop-in replacement that uses the S2 encoder under the hood in "better" mode, providing improved compression with better throughput.
+
+<CodeGroup>
+
+```go before.go
+import "github.com/golang/snappy"
+
+// Block compression
+compressed := snappy.Encode(nil, src)
+decompressed, err := snappy.Decode(nil, compressed)
+
+// Stream compression
+w := snappy.NewBufferedWriter(out)
+r := snappy.NewReader(in)
+```
+
+```go after.go
+import "github.com/klauspost/compress/snappy"
+
+// Block compression — identical API
+compressed := snappy.Encode(nil, src)
+decompressed, err := snappy.Decode(nil, compressed)
+
+// Stream compression — identical API
+w := snappy.NewBufferedWriter(out)
+r := snappy.NewReader(in)
+```
+
+</CodeGroup>
+
+<Tip>
+If you want more control over compression levels, use the `s2` package directly. S2 can produce Snappy-compatible output, allowing you to migrate gradually.
+
+```go
+import "github.com/klauspost/compress/s2"
+
+// Drop-in Snappy block replacement with S2 encoder:
+compressed := s2.EncodeSnappy(nil, src)
+
+// Stream with Snappy-compatible output:
+w := s2.NewWriter(out, s2.WriterSnappyCompat())
+```
+</Tip>
+
+S2 decompresses Snappy content natively — you do not need to re-compress existing Snappy data before switching.
+
+| Snappy function | S2 equivalent |
+|-----------------|---------------|
+| `snappy.Encode(...)` | `s2.EncodeSnappy(...)` |
+| `snappy.MaxEncodedLen(...)` | `s2.MaxEncodedLen(...)` |
+| `snappy.Decode(...)` | `s2.Decode(...)` |
+| `snappy.DecodedLen(...)` | `s2.DecodedLen(...)` |
+| `snappy.NewReader(...)` | `s2.NewReader(...)` |
+
+---
+
+## Migrating to `zstd`
+
+If you are coming from another zstd implementation (such as the cgo-based `github.com/DataDog/zstd`), the `zstd` package provides a pure-Go alternative.
+
+<CodeGroup>
+
+```go before-cgo.go
+// github.com/DataDog/zstd (cgo)
+import "github.com/DataDog/zstd"
+
+compressed, err := zstd.Compress(nil, src)
+decompressed, err := zstd.Decompress(nil, compressed)
+```
+
+```go after-pure-go.go
+// github.com/klauspost/compress/zstd (pure Go)
+import "github.com/klauspost/compress/zstd"
+
+var encoder, _ = zstd.NewWriter(nil)
+var decoder, _ = zstd.NewReader(nil, zstd.WithDecoderConcurrency(0))
+
+compressed := encoder.EncodeAll(src, nil)
+decompressed, err := decoder.DecodeAll(compressed, nil)
+```
+
+</CodeGroup>
+
+For streaming use:
+
+<CodeGroup>
+
+```go compress-stream.go
+import "github.com/klauspost/compress/zstd"
+
+func Compress(in io.Reader, out io.Writer) error {
+    enc, err := zstd.NewWriter(out)
+    if err != nil {
+        return err
+    }
+    _, err = io.Copy(enc, in)
+    if err != nil {
+        enc.Close()
+        return err
+    }
+    return enc.Close()
+}
+```
+
+```go decompress-stream.go
+import "github.com/klauspost/compress/zstd"
+
+func Decompress(in io.Reader, out io.Writer) error {
+    d, err := zstd.NewReader(in)
+    if err != nil {
+        return err
+    }
+    defer d.Close()
+    _, err = io.Copy(out, d)
+    return err
+}
+```
+
+</CodeGroup>
+
+<Warning>
+This encoder does not produce the exact same bitstream as the reference C encoder or cgo wrappers. Do not use hashes of compressed output for similarity checks. The output is always valid zstd and decompresses correctly with any conformant decoder.
+</Warning>
+
+Compression level mapping:
+
+| `zstd.EncoderLevel` | Equivalent zstd level |
+|---------------------|-----------------------|
+| `SpeedFastest` (1) | ~zstd level 1 |
+| `SpeedDefault` (2) | ~zstd level 3 |
+| `SpeedBetterCompression` (3) | ~zstd level 7 |
+| `SpeedBestCompression` (4) | ~zstd level 11 |
+
+---
+
+## Migrating from `nytimes/gziphandler`
+
+The `gzhttp` package is forked from `nytimes/gziphandler` and extends it with zstd support, better performance, and additional options.
+
+<Steps>
+  <Step title="Replace the import">
+    ```go
+    // Before
+    import "github.com/nytimes/gziphandler"
+
+    // After
+    import "github.com/klauspost/compress/gzhttp"
+    ```
+  </Step>
+  <Step title="Update constructor calls">
+    | nytimes/gziphandler | gzhttp equivalent |
+    |---------------------|-------------------|
+    | `GzipHandler(h)` | `GzipHandler(h)` (unchanged) |
+    | `GzipHandlerWithOpts(opts...)` | `NewWrapper(opts...)` |
+    | `MustNewGzipLevelHandler(n)` | `NewWrapper(CompressionLevel(n))` |
+    | `NewGzipLevelAndMinSize(n, s)` | `NewWrapper(CompressionLevel(n), MinSize(s))` |
+  </Step>
+  <Step title="Review content type filtering">
+    By default, `gzhttp` excludes some MIME types from compression. To restore the previous behaviour of compressing all content types:
+
+    ```go
+    wrapper, _ := gzhttp.NewWrapper(
+        gzhttp.ContentTypeFilter(gzhttp.CompressAllContentTypeFilter),
+    )
+    ```
+  </Step>
+  <Step title="Wrap the HTTP client transport (optional)">
+    For client-side decompression, wrap the transport to get faster gzip and zstd decompression:
+
+    ```go
+    client := http.Client{
+        Transport: gzhttp.Transport(http.DefaultTransport),
+    }
+    ```
+  </Step>
+</Steps>
+
+---
+
+## API compatibility guarantees
+
+- The deflate, gzip, zip, zlib, and snappy packages mirror the stdlib and `golang/snappy` APIs exactly. Any code that compiles against the originals compiles against these packages without modification.
+- The `zstd` and `s2` packages have their own APIs. Breaking changes within the same major module version are not made without announcement.
+- Compression output is not guaranteed to remain bit-for-bit identical across versions, but is always valid and decompressible.
+- The module supports the current Go release and the two previous minor versions.

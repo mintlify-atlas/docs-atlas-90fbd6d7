@@ -1,0 +1,215 @@
+---
+title: "HTTP Compression Middleware"
+description: "gzip and zstd middleware for HTTP servers and clients, with content negotiation, BREACH mitigation, and faster decompression than the standard library."
+---
+
+The `gzhttp` package provides HTTP compression middleware for both servers and clients. It wraps HTTP handlers to transparently compress response bodies, and wraps HTTP transports to transparently decompress responses — both faster than what the standard library offers.
+
+Both gzip and zstd compression are enabled by default. When a client supports both, zstd is preferred for its better compression ratio and speed.
+
+## Server middleware
+
+### Simple usage
+
+Wrap any `http.Handler` with `GzipHandler` to enable automatic response compression:
+
+```go
+package main
+
+import (
+    "io"
+    "net/http"
+    "github.com/klauspost/compress/gzhttp"
+)
+
+func main() {
+    handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        w.Header().Set("Content-Type", "text/plain")
+        io.WriteString(w, "Hello, World")
+    })
+
+    http.Handle("/", gzhttp.GzipHandler(handler))
+    http.ListenAndServe("0.0.0.0:8000", nil)
+}
+```
+
+### Custom options with NewWrapper
+
+Create a reusable wrapper when you need custom settings. You can apply it to any number of handlers:
+
+```go
+package main
+
+import (
+    "io"
+    "log"
+    "net/http"
+
+    "github.com/klauspost/compress/gzhttp"
+    "github.com/klauspost/compress/gzip"
+)
+
+func main() {
+    handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        w.Header().Set("Content-Type", "text/plain")
+        io.WriteString(w, "Hello, World")
+    })
+
+    // Create a reusable wrapper with custom options.
+    wrapper, err := gzhttp.NewWrapper(
+        gzhttp.MinSize(2000),
+        gzhttp.CompressionLevel(gzip.BestSpeed),
+    )
+    if err != nil {
+        log.Fatalln(err)
+    }
+
+    http.Handle("/", wrapper(handler))
+    http.ListenAndServe("0.0.0.0:8000", nil)
+}
+```
+
+## Client transport
+
+Wrapping the HTTP transport provides faster gzip and zstd decompression than the standard library:
+
+```go
+import (
+    "net/http"
+    "github.com/klauspost/compress/gzhttp"
+)
+
+client := http.Client{
+    // Wrap the transport:
+    Transport: gzhttp.Transport(http.DefaultTransport),
+}
+
+resp, err := client.Get("https://example.com/api/data")
+```
+
+The transport automatically adds `Accept-Encoding: zstd, gzip` to requests and decompresses responses transparently.
+
+### Transport performance
+
+Speed compared to `http.DefaultTransport` for an approximate 127 KB JSON payload:
+
+```
+Single core:
+gzhttp transport    609,791 ns/op    214.14 MB/s    10,129 B/op     73 allocs/op
+stdlib transport    772,161 ns/op    169.11 MB/s    53,950 B/op     99 allocs/op
+zstd transport      238,503 ns/op    547.51 MB/s     5,775 B/op     69 allocs/op
+
+Multi core:
+gzhttp transport     36,802 ns/op   3548.27 MB/s    11,061 B/op     73 allocs/op
+stdlib transport     66,442 ns/op   1965.38 MB/s    54,971 B/op     99 allocs/op
+zstd transport       13,110 ns/op   9960.83 MB/s     5,361 B/op     67 allocs/op
+```
+
+### Transport options
+
+```go
+// Disable zstd on the client (gzip only).
+gzhttp.Transport(parent, gzhttp.TransportEnableZstd(false))
+
+// Disable gzip on the client (zstd only).
+gzhttp.Transport(parent, gzhttp.TransportEnableGzip(false))
+
+// Always decompress, even if we didn't request compression.
+gzhttp.Transport(parent, gzhttp.TransportAlwaysDecompress(true))
+
+// Custom logic to decide whether to decompress a response.
+gzhttp.Transport(parent, gzhttp.TransportCustomEval(func(h http.Header) bool {
+    return h.Get("X-Decompress") == "true"
+}))
+```
+
+## Configuration options
+
+Pass these as arguments to `NewWrapper` or use them with `GzipHandler`:
+
+<Accordion title="MinSize(n int)">
+  Sets the minimum response body size before compression is applied. Default is 1024 bytes (1 KB). Responses smaller than this are sent uncompressed.
+</Accordion>
+
+<Accordion title="CompressionLevel(n int)">
+  Sets the gzip compression level. Use any level from `gzip.BestSpeed` (1) to `gzip.BestCompression` (9), or `gzip.StatelessCompression` (-3) for very high-concurrency servers.
+</Accordion>
+
+<Accordion title="ContentTypeFilter(fn func(ct string) bool)">
+  Controls which content types are compressed. By default, common binary and already-compressed types are excluded. Pass `gzhttp.CompressAllContentTypeFilter` to compress all types.
+</Accordion>
+
+<Accordion title="KeepAcceptRanges()">
+  By default, the `Accept-Ranges` header is removed when a response is compressed, since range requests are incompatible with compression. Use this option to keep the header.
+</Accordion>
+
+<Accordion title="SuffixETag(suffix string)">
+  Appends a suffix to the `ETag` header of compressed responses to prevent ETag collisions between compressed and uncompressed versions.
+</Accordion>
+
+<Accordion title="DropETag()">
+  Removes the `ETag` header from compressed responses entirely.
+</Accordion>
+
+## Zstd support
+
+Zstd is enabled alongside gzip by default. The server performs content negotiation using the `Accept-Encoding` header:
+
+- Client sends only `gzip` → response uses gzip
+- Client sends only `zstd` → response uses zstd
+- Client sends both with equal quality values → zstd is preferred (configurable)
+- Client sends quality values (e.g. `gzip;q=1.0, zstd;q=0.5`) → higher quality value wins
+
+```go
+// Disable zstd, only use gzip.
+wrapper, _ := gzhttp.NewWrapper(gzhttp.EnableZstd(false))
+
+// Disable gzip, only use zstd.
+wrapper, _ := gzhttp.NewWrapper(gzhttp.EnableGzip(false))
+
+// Prefer gzip when both are accepted with equal quality values.
+wrapper, _ := gzhttp.NewWrapper(gzhttp.PreferZstd(false))
+
+// Set zstd compression level (use zstd.SpeedDefault, etc.).
+wrapper, _ := gzhttp.NewWrapper(gzhttp.ZstdCompressionLevel(int(zstd.SpeedDefault)))
+```
+
+### Zstd vs gzip performance
+
+Zstd is significantly faster than gzip at default settings:
+
+```
+Payload   gzip throughput   zstd throughput   speedup
+2 KB      137.22 MB/s       219.21 MB/s       1.6x faster, 45% less memory
+20 KB     306.91 MB/s       434.05 MB/s       1.4x faster, 59% less memory
+100 KB    198.96 MB/s       368.70 MB/s       1.9x faster
+```
+
+## BREACH mitigation
+
+[BREACH](https://breachattack.com/) is a side-channel attack where an attacker can infer secrets from compressed response sizes. If your responses include any user-controlled content alongside secrets, you should apply mitigation.
+
+Use `RandomJitter` to add content-aware random padding to responses:
+
+```go
+// Add 1–32 random bytes of padding, using the first 64KB of the response
+// to determine the amount. Works with both gzip and zstd.
+wrapper, _ := gzhttp.NewWrapper(
+    gzhttp.RandomJitter(32, 0, false),
+)
+```
+
+```go
+// Signature:
+func RandomJitter(n, buffer int, paranoid bool) option
+```
+
+- `n`: Maximum number of padding bytes to add (actual range is 1 to n).
+- `buffer`: Bytes of response to consider when choosing padding length. Pass `0` for the default 64 KB. Pass a negative value for non-content-aware (purely random) padding.
+- `paranoid`: Use SHA-256 instead of CRC32 to determine padding length. About 10% slower overall.
+
+<Note>
+  For gzip, jitter is added as a comment field (2–n+1 bytes overhead). For zstd, jitter is added as a skippable frame (9–n+8 bytes overhead).
+</Note>
+
+Flushing the response forces the padding to be applied immediately, so only data written before the flush is considered for content-aware padding.

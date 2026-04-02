@@ -1,0 +1,163 @@
+---
+title: "Deflate, Gzip & Zip"
+description: "Drop-in replacements for the standard library compress/flate, compress/gzip, archive/zip, and compress/zlib packages with ~2x throughput."
+---
+
+The `klauspost/compress` library provides optimized drop-in replacements for the standard library's deflate-based compression packages. You get ~2x the throughput for most workloads simply by changing your import paths.
+
+## Switching imports
+
+No API changes are needed. Replace the import path and recompile:
+
+<CodeGroup>
+```go Before
+import (
+    "compress/gzip"
+    "compress/flate"
+    "archive/zip"
+    "compress/zlib"
+)
+```
+
+```go After
+import (
+    "github.com/klauspost/compress/gzip"
+    "github.com/klauspost/compress/flate"
+    "github.com/klauspost/compress/zip"
+    "github.com/klauspost/compress/zlib"
+)
+```
+</CodeGroup>
+
+## Import path reference
+
+| Standard library       | klauspost/compress replacement          |
+|------------------------|-----------------------------------------|
+| `compress/gzip`        | `github.com/klauspost/compress/gzip`    |
+| `compress/flate`       | `github.com/klauspost/compress/flate`   |
+| `archive/zip`          | `github.com/klauspost/compress/zip`     |
+| `compress/zlib`        | `github.com/klauspost/compress/zlib`    |
+
+All packages implement the same interfaces as their standard library counterparts, so the official Go documentation for [gzip](https://pkg.go.dev/compress/gzip), [flate](https://pkg.go.dev/compress/flate), [zip](https://pkg.go.dev/archive/zip), and [zlib](https://pkg.go.dev/compress/zlib) applies directly.
+
+## gzip
+
+The `gzip` package is API-compatible with `compress/gzip`. Use `NewWriter` and `NewReader` exactly as you would with the standard library:
+
+```go
+import "github.com/klauspost/compress/gzip"
+
+func CompressGzip(in io.Reader, out io.Writer) error {
+    w, err := gzip.NewWriterLevel(out, gzip.BestSpeed)
+    if err != nil {
+        return err
+    }
+    defer w.Close()
+    _, err = io.Copy(w, in)
+    return err
+}
+
+func DecompressGzip(in io.Reader, out io.Writer) error {
+    r, err := gzip.NewReader(in)
+    if err != nil {
+        return err
+    }
+    defer r.Close()
+    _, err = io.Copy(out, r)
+    return err
+}
+```
+
+For stateless compression suitable for highly concurrent servers, use level `-3` (`gzip.StatelessCompression`). See [Stateless compression](#stateless-compression) below.
+
+## flate
+
+The `flate` package is a drop-in for `compress/flate`. It additionally provides `StatelessDeflate` and `NewStatelessWriter` for allocation-free compression:
+
+```go
+import "github.com/klauspost/compress/flate"
+
+// Standard streaming deflate writer.
+w, err := flate.NewWriter(out, flate.DefaultCompression)
+
+// Stateless deflate for very high concurrency scenarios.
+err := flate.StatelessDeflate(out, src, false, nil)
+```
+
+## zip
+
+The `zip` package is a drop-in for `archive/zip`. It includes all upstream improvements plus better decompression performance:
+
+```go
+import "github.com/klauspost/compress/zip"
+
+// Write a zip file.
+w := zip.NewWriter(out)
+f, err := w.Create("hello.txt")
+fmt.Fprintln(f, "Hello, World!")
+w.Close()
+
+// Read a zip file.
+r, err := zip.OpenReader("archive.zip")
+defer r.Close()
+for _, f := range r.File {
+    rc, _ := f.Open()
+    io.Copy(os.Stdout, rc)
+    rc.Close()
+}
+```
+
+## zlib
+
+The `zlib` package is a drop-in for `compress/zlib`:
+
+```go
+import "github.com/klauspost/compress/zlib"
+
+w, err := zlib.NewWriter(out)
+_, err = io.WriteString(w, "hello, zlib")
+w.Close()
+```
+
+## Compression levels
+
+All packages use the same level constants as the standard library:
+
+| Constant                    | Value | Description                      |
+|-----------------------------|-------|----------------------------------|
+| `flate.NoCompression`       | 0     | No compression, just store       |
+| `flate.BestSpeed`           | 1     | Fastest compression              |
+| `flate.DefaultCompression`  | -1    | Default level (currently 5)      |
+| `flate.BestCompression`     | 9     | Best compression ratio           |
+| `flate.HuffmanOnly`         | -2    | Huffman encoding only, no LZ77   |
+| `gzip.StatelessCompression` | -3    | Stateless mode (gzip only)       |
+
+## Stateless compression
+
+For servers that run thousands of concurrent, short-lived compressors (such as per-request API responses), stateless compression avoids keeping per-writer memory alive between requests:
+
+```go
+import (
+    "bufio"
+    "io/ioutil"
+    "github.com/klauspost/compress/gzip"
+)
+
+gzw, err := gzip.NewWriterLevel(ioutil.Discard, gzip.StatelessCompression)
+if err != nil {
+    return err
+}
+defer gzw.Close()
+
+// Wrap with a small buffer to reduce allocations per write.
+w := bufio.NewWriterSize(gzw, 4096)
+defer w.Flush()
+
+// Write to w normally.
+```
+
+<Note>
+  Stateless compression produces slightly worse ratios than even the fastest regular level because no history is maintained between writes. It is not intended for regular web servers serving individual requests — use it only when you need thousands of near-idle concurrent compressors.
+</Note>
+
+For stateless deflate without gzip framing, use `flate.StatelessDeflate` or `flate.NewStatelessWriter` directly.

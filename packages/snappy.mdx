@@ -1,0 +1,94 @@
+---
+title: "Snappy"
+description: "Drop-in replacement for golang/snappy with better compression and concurrent stream support."
+---
+
+The `snappy` package is a fully compatible drop-in replacement for [`github.com/golang/snappy`](https://github.com/golang/snappy). Switching is as simple as updating your import path — no API changes required.
+
+## Switching from golang/snappy
+
+<CodeGroup>
+```go Before
+import "github.com/golang/snappy"
+```
+
+```go After
+import "github.com/klauspost/compress/snappy"
+```
+</CodeGroup>
+
+The package exposes the identical API, so all existing code continues to work without modification.
+
+## What changes under the hood
+
+- **Better compression mode** is used by default. Output is still fully Snappy-compatible.
+- **Concurrent compression** is used for buffered streams, improving throughput on multi-core machines.
+- Decompression is faster than the reference implementation, including for content originally compressed with `golang/snappy`.
+
+## Usage
+
+The API mirrors `golang/snappy` exactly. Use `NewWriter` for stream compression and `NewReader` for stream decompression:
+
+```go
+import "github.com/klauspost/compress/snappy"
+
+// Stream compression.
+func CompressSnappy(in io.Reader, out io.Writer) error {
+    w := snappy.NewBufferedWriter(out)
+    _, err := io.Copy(w, in)
+    if err != nil {
+        w.Close()
+        return err
+    }
+    return w.Close()
+}
+
+// Stream decompression.
+func DecompressSnappy(in io.Reader, out io.Writer) error {
+    r := snappy.NewReader(in)
+    _, err := io.Copy(out, r)
+    return err
+}
+```
+
+For block (non-streaming) encode and decode, use the package-level `Encode` and `Decode` functions:
+
+```go
+// Block compression.
+compressed := snappy.Encode(nil, src)
+
+// Block decompression.
+decompressed, err := snappy.Decode(nil, compressed)
+```
+
+## Xerial framing format
+
+The [Xerial framing format](https://github.com/xerial/snappy-java) is used by some Java and Kafka Snappy implementations. This format is handled by the separate `snappy/xerial` sub-package, not the main `snappy` package:
+
+```go
+import "github.com/klauspost/compress/snappy/xerial"
+
+// Encode using Xerial framing format.
+compressed := xerial.Encode(nil, src)
+
+// Decode Xerial-framed data.
+decompressed, err := xerial.Decode(compressed)
+```
+
+## Snappy vs S2
+
+The `snappy` package is the right choice when you need a zero-effort migration from `golang/snappy`. If you are starting a new project or can tolerate a slightly larger migration, consider the [`s2` package](/packages/s2) instead:
+
+| Feature                        | snappy                  | s2                        |
+|--------------------------------|-------------------------|---------------------------|
+| API compatibility              | `golang/snappy` drop-in | New API                   |
+| Compression level options      | No                      | Yes (3 levels)            |
+| Concurrent stream compression  | Yes                     | Yes                       |
+| Random seeking                 | No                      | Yes (with index)          |
+| Block CRC checksums            | No                      | Yes (stream mode)         |
+| Can produce Snappy output      | Yes (always)            | Yes (opt-in)              |
+| Reads Snappy streams           | Yes                     | Yes                       |
+
+<Tip>
+  If you only need a quick swap from `golang/snappy`, use the `snappy` package. If you want the best throughput and additional features, use `s2` — it can read all existing Snappy-compressed data without conversion.
+</Tip>

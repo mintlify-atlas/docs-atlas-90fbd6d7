@@ -1,0 +1,237 @@
+---
+title: "Entropy Coding (huff0 & FSE)"
+description: "Low-level Huffman and Finite State Entropy coding primitives used internally by zstd and available for direct use."
+---
+
+The `huff0` and `fse` packages provide raw entropy coding primitives — the building blocks that zstd uses internally to compress literal bytes and sequence codes. You can use them directly when you need a fast, allocation-efficient entropy stage on top of your own compression pipeline (for example, after an LZ pass with S2 or a custom scheme).
+
+<Info>
+These are **low-level** packages with no built-in framing, checksums, or error correction. You are responsible for tracking block sizes and adding integrity checks if your use case requires them.
+</Info>
+
+---
+
+## huff0 — Huffman coding
+
+**Import:** `github.com/klauspost/compress/huff0`
+
+huff0 implements the Huffman codec used by zstd, optimized for modern out-of-order CPUs. It operates on single independent blocks of up to 256 KiB - 1 byte (the `BlockSizeMax` constant, equal to `1<<18 - 1 = 262143` bytes).
+
+### Compressing
+
+Two compression functions are available:
+
+- `Compress1X` — single-stream; portable, works on all platforms.
+- `Compress4X` — four interleaved streams; faster on out-of-order CPUs when the block is large enough.
+
+Both accept an input slice and a `*Scratch` object for allocation reuse:
+
+```go
+import "github.com/klauspost/compress/huff0"
+
+var scratch *huff0.Scratch
+
+func compressBlock(src []byte) ([]byte, bool, error) {
+    out, reUsed, err := huff0.Compress4X(src, scratch)
+    if err == huff0.ErrIncompressible {
+        // Input is not worth compressing; store as-is.
+        return src, false, nil
+    }
+    if err == huff0.ErrUseRLE {
+        // Input is a single repeated byte; use RLE instead.
+        return src[:1], false, nil
+    }
+    if err != nil {
+        return nil, false, err
+    }
+    // out is the compressed bytes (slice of scratch.Out).
+    // Copy it before the next call if you need it to persist.
+    result := make([]byte, len(out))
+    copy(result, out)
+    return result, reUsed, nil
+}
+```
+
+Handle these sentinel errors even under normal operation:
+
+| Error                | Meaning                                                       |
+|----------------------|---------------------------------------------------------------|
+| `nil`                | Compression succeeded; output is in `Scratch.Out`            |
+| `ErrIncompressible`  | Input entropy is too high; store uncompressed                 |
+| `ErrUseRLE`          | Input is a single byte repeated; use run-length encoding      |
+| `ErrTooBig`          | Input exceeds 128 KiB; split into smaller blocks             |
+
+### Decompressing
+
+Before decompressing you must initialize the decoding table by calling `ReadTable`. Pass it the full compressed block; it returns the data portion:
+
+```go
+import "github.com/klauspost/compress/huff0"
+
+func decompressBlock(compressed []byte, scratch *huff0.Scratch, expectedSize int) ([]byte, error) {
+    // Initialize the table from the compressed stream.
+    // ReadTable returns the updated Scratch, remaining data after the table, and any error.
+    scratch, remain, err := huff0.ReadTable(compressed, scratch)
+    if err != nil {
+        return nil, err
+    }
+
+    // Decompress using the four-stream variant.
+    // The second argument is the expected output size.
+    out, err := scratch.Decompress4X(remain, expectedSize)
+    if err != nil {
+        return nil, err
+    }
+    return out, nil
+}
+```
+
+For concurrent decompression with a fixed (shared) table, request a stateless `Decoder`:
+
+```go
+dec := scratch.Decoder()
+// dec.Decompress4X(...) is safe to call from multiple goroutines
+// as long as scratch is not modified.
+```
+
+### The Scratch object and reuse
+
+`Scratch` holds the Huffman tables and the output buffer between calls. Reusing it eliminates most allocations after the first call:
+
+```go
+var scratch *huff0.Scratch // nil is valid; huff0 allocates on first use
+
+out, _, err := huff0.Compress1X(src, scratch)
+// out is the compressed []byte stored in scratch.Out.
+// The scratch object passed in is updated in place and can be reused.
+// Copy 'out' if you need it beyond the next call.
+_ = out
+```
+
+<Warning>
+The `Scratch.Out` slice is **reused** on the next call. If you need the output to outlive the next call, copy it before reusing `Scratch`, or set `scratch.Out = nil` to force a fresh allocation.
+</Warning>
+
+### Table reuse policy
+
+`Scratch` exposes a `ReusePolicy` field that controls whether a previously generated table is reused for the next block:
+
+```go
+import "github.com/klauspost/compress/huff0"
+
+scratch.Reuse = huff0.ReusePolicyPrefer  // aggressive reuse — faster, may be larger
+scratch.Reuse = huff0.ReusePolicyAllow   // reuse only when it saves space (default)
+scratch.Reuse = huff0.ReusePolicyNone    // always generate a new table
+scratch.Reuse = huff0.ReusePolicyMust    // must reuse; error if impossible
+```
+
+Whether the previous table was reused is reported as the second return value of `Compress1X` / `Compress4X`. Your framing layer must record this so the decoder knows whether to call `ReadTable`.
+
+---
+
+## FSE — Finite State Entropy
+
+**Import:** `github.com/klauspost/compress/fse`
+
+FSE (also known as tANS — table-based Asymmetric Numeral Systems) provides near-optimal entropy coding, typically beating Huffman by a small margin. It is used inside zstd for sequence codes and as a secondary entropy stage. Like huff0, it operates on single independent blocks with no built-in framing.
+
+At moderate block sizes (~64 KB) FSE achieves roughly **200 MB/s compression** and **300 MB/s decompression** per core.
+
+### Compressing
+
+```go
+import "github.com/klauspost/compress/fse"
+
+var scratch *fse.Scratch
+
+func compressFSE(src []byte) ([]byte, error) {
+    out, err := fse.Compress(src, scratch)
+    if err == fse.ErrIncompressible {
+        return src, nil // store uncompressed
+    }
+    if err == fse.ErrUseRLE {
+        return src[:1], nil // single repeated byte
+    }
+    if err != nil {
+        return nil, err
+    }
+    // out is the compressed bytes. Copy it before the next Compress call.
+    result := make([]byte, len(out))
+    copy(result, out)
+    return result, nil
+}
+```
+
+The same sentinel errors apply as with huff0:
+
+| Error                | Meaning                                              |
+|----------------------|------------------------------------------------------|
+| `nil`                | Compression succeeded                                |
+| `ErrIncompressible`  | Input entropy is too high; store uncompressed        |
+| `ErrUseRLE`          | Input is a single byte repeated                      |
+
+### Decompressing
+
+```go
+import "github.com/klauspost/compress/fse"
+
+func decompressFSE(compressed []byte, scratch *fse.Scratch) ([]byte, error) {
+    out, err := fse.Decompress(compressed, scratch)
+    if err != nil {
+        return nil, err
+    }
+    return out, nil
+}
+```
+
+<Warning>
+A successful decompress call does **not** guarantee the output matches the original input. FSE has no integrity checking. Add a checksum (e.g., xxhash or CRC32) in your framing layer if correctness must be verified.
+</Warning>
+
+### The Scratch object and reuse
+
+`fse.Scratch` follows the same reuse pattern as `huff0.Scratch`. Both compression and decompression accept the same `*Scratch`:
+
+```go
+var scratch *fse.Scratch
+
+// Compress — scratch is updated in place and should be passed on subsequent calls.
+// out is the compressed bytes (same underlying storage as scratch.Out).
+out, err := fse.Compress(src, scratch)
+if err == nil {
+    // Copy out if you need it beyond the next Compress/Decompress call.
+    result := make([]byte, len(out))
+    copy(result, out)
+    _ = result
+}
+
+// Later: decompress (same scratch is fine)
+result, err := fse.Decompress(compressed, scratch)
+```
+
+Set `scratch.Out = nil` before a call if you must not overwrite the previous output buffer.
+
+The `DecompressLimit` field on `Scratch` caps the output size and can protect against decompressing malformed data into very large buffers:
+
+```go
+scratch.DecompressLimit = 1 << 20 // stop after ~1 MB
+```
+
+---
+
+## When to use huff0 or FSE directly
+
+<AccordionGroup>
+  <Accordion title="I'm already using zstd — do I need these packages?">
+    No. The `zstd` package uses both huff0 and FSE internally. You only need these packages if you are building a custom compression format or adding an entropy stage to a compressor that doesn't already have one.
+  </Accordion>
+  <Accordion title="Which should I choose: huff0 or FSE?">
+    Both are fast and near-optimal. huff0 is simpler and has assembly-accelerated decompression on amd64. FSE produces slightly smaller output for skewed distributions and is preferred inside zstd for sequence encoding. For a standalone entropy layer, huff0 is usually the better choice because of its asm path.
+  </Accordion>
+  <Accordion title="Can I mix huff0 and FSE in the same stream?">
+    Yes — they are independent block codecs. You can choose per block which one to use. Your framing must record which codec was used for each block so the decoder knows how to decompress it.
+  </Accordion>
+  <Accordion title="What is the input size limit?">
+    huff0 accepts up to `BlockSizeMax` = 262143 bytes (256 KiB − 1) per block (`1<<18 - 1`). FSE has no explicit documented limit but is designed for blocks up to a few hundred kilobytes. For larger inputs, split into multiple blocks.
+  </Accordion>
+</AccordionGroup>

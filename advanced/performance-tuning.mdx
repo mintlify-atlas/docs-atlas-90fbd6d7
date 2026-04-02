@@ -1,0 +1,225 @@
+---
+title: "Performance Tuning"
+description: "Guidelines for getting maximum performance from klauspost/compress, covering encoder reuse, concurrency, algorithm selection, and compressibility estimation."
+---
+
+## Reuse encoders and decoders
+
+Allocating a new encoder or decoder for every request is the single most common performance mistake. Every `zstd.NewWriter` call initializes internal tables; reusing them via `Reset` eliminates that cost entirely.
+
+### Using sync.Pool with zstd encoders
+
+```go
+import (
+    "io"
+    "sync"
+
+    "github.com/klauspost/compress/zstd"
+)
+
+var encoderPool = sync.Pool{
+    New: func() any {
+        enc, err := zstd.NewWriter(nil)
+        if err != nil {
+            panic(err)
+        }
+        return enc
+    },
+}
+
+func CompressTo(w io.Writer, src []byte) error {
+    enc := encoderPool.Get().(*zstd.Encoder)
+    enc.Reset(w)
+    _, err := enc.Write(src)
+    if err != nil {
+        enc.Close()
+        encoderPool.Put(enc)
+        return err
+    }
+    err = enc.Close()
+    encoderPool.Put(enc)
+    return err
+}
+```
+
+The same pattern applies to `zstd.Decoder`, S2's `Writer` and `Reader`, and the deflate/gzip writers. Always call `Reset(newTarget)` before reuse — never create a new instance inside a hot path.
+
+<Tip>
+For block compression (small payloads, no stream), a package-level encoder variable is simpler than a pool and is safe for concurrent use: `var enc, _ = zstd.NewWriter(nil)`. Call `enc.EncodeAll(src, dst)` directly.
+</Tip>
+
+---
+
+## Choose the right compression level
+
+Higher compression levels trade CPU for smaller output. Match the level to your latency budget.
+
+### zstd levels
+
+| Level constant          | Equivalent zstd level | Typical MB/s (encode) | Notes                              |
+|-------------------------|-----------------------|-----------------------|------------------------------------|
+| `SpeedFastest`          | 1                     | ~318 MB/s             | Use for real-time or logging       |
+| `SpeedDefault`          | 3                     | ~134 MB/s             | Balanced; the library default      |
+| `SpeedBetterCompression`| 7                     | ~67 MB/s              | Storage or infrequent compression  |
+| `SpeedBestCompression`  | 11                    | ~12 MB/s              | Offline archival                   |
+
+Set the level when creating the encoder:
+
+```go
+enc, err := zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.SpeedFastest))
+```
+
+### S2 levels
+
+S2 offers three block-level functions:
+
+```go
+dst := s2.Encode(nil, src)       // fastest
+dst  = s2.EncodeBetter(nil, src) // ~5–15% smaller, ~40% slower
+dst  = s2.EncodeBest(nil, src)   // smallest, much slower — for offline use
+```
+
+For streams, `s2.NewWriter` defaults to the standard (fastest) mode. Pass `s2.WriterBetterCompression()` or `s2.WriterBestCompression()` as options.
+
+---
+
+## Concurrency settings
+
+### zstd encoder concurrency
+
+`WithEncoderConcurrency(n)` controls how many goroutines the encoder uses internally for stream compression:
+
+```go
+// Fully synchronous — no goroutines spawned, predictable latency.
+enc, _ := zstd.NewWriter(w, zstd.WithEncoderConcurrency(1))
+
+// Default: up to 2 goroutines work on parts of the stream.
+enc, _ := zstd.NewWriter(w)
+
+// GOMAXPROCS decoders for maximum parallel buffer decompression.
+dec, _ := zstd.NewReader(nil, zstd.WithDecoderConcurrency(0))
+```
+
+<Note>
+Stream encoding currently uses up to 2 goroutines regardless of this setting. `WithEncoderConcurrency` primarily controls the `EncodeAll` concurrency limit and is a forward-compatibility knob — set it explicitly if you care about predictable goroutine counts.
+</Note>
+
+### S2 stream concurrency
+
+S2 streams are distributed across all available CPU cores by default. The `s2c` tool shows this clearly with `-cpu n`. In code, S2's `Writer` will use `GOMAXPROCS` goroutines automatically.
+
+---
+
+## S2 for maximum throughput
+
+When compression ratio matters less than raw throughput, S2 is the right choice. On a 16-core machine compressing JSON:
+
+| Compressor | Throughput  | Output vs. input |
+|------------|-------------|------------------|
+| S2         | 15,224 MB/s | 68.3% smaller    |
+| zstd L1    | 611 MB/s    | 88.9% smaller    |
+| gzip L1    | 338 MB/s    | 82.1% smaller    |
+
+Use S2 for:
+- High-frequency metrics, traces, or log shipping
+- Network protocols where bandwidth is not the bottleneck
+- Caching layers where encode+decode round-trip latency dominates
+
+---
+
+## Skip compression on already-compressed data
+
+Compressing already-compressed data (JPEG, PNG, zip, gzip, video) wastes CPU and often grows the output. The `compress` package (the root package, not a sub-package) provides two functions to estimate compressibility before committing to the work.
+
+### `Estimate`
+
+```go
+import "github.com/klauspost/compress"
+
+// Estimate returns a value in [0, 1].
+// Values near 0 are likely incompressible.
+// Values above 0.1 are likely compressible.
+// Values above 0.5 are highly compressible.
+score := compress.Estimate(data)
+if score < 0.1 {
+    // Skip compression — store data as-is.
+    return data, nil
+}
+```
+
+`Estimate` combines an order-1 prediction score with histogram variance, making it cheap to compute (~one pass over the data) while being reasonably accurate across diverse content types.
+
+### `ShannonEntropyBits`
+
+```go
+import "github.com/klauspost/compress"
+
+// ShannonEntropyBits returns the theoretical minimum bits
+// needed to represent the data with entropy encoding.
+bits := compress.ShannonEntropyBits(data)
+bitsPerByte := float64(bits) / float64(len(data))
+
+// Random data has ~8 bits/byte. Highly compressible data has ~1–3 bits/byte.
+if bitsPerByte > 7.5 {
+    // Near-random — skip compression.
+}
+```
+
+Use `ShannonEntropyBits` when you need a more theoretically grounded estimate. It is slightly slower than `Estimate` but gives you a number in bits you can reason about directly.
+
+### Putting it together
+
+```go
+func maybeCompress(src []byte) ([]byte, bool) {
+    if compress.Estimate(src) < 0.05 {
+        return src, false // not worth compressing
+    }
+    dst := encoder.EncodeAll(src, make([]byte, 0, len(src)))
+    if len(dst) >= len(src) {
+        return src, false // compression made it bigger
+    }
+    return dst, true
+}
+```
+
+---
+
+## Memory usage considerations
+
+- A `zstd.Encoder` at default settings uses roughly 4–8 MB of working memory. Use `WithLowerEncoderMem(true)` to reduce this at a small speed cost.
+- A `zstd.Decoder` uses approximately 64 KB + window size. Use `WithDecoderMaxWindow(n)` to limit it.
+- S2's `Writer` is always buffered; use `Reset` rather than allocating a new one per request.
+- For `huff0` and `fse`, the `Scratch` object holds reusable buffers — keep one per goroutine, not one global instance.
+
+---
+
+## Build tag impact on performance
+
+Both `noasm` and `nounsafe` reduce performance. See the [Build Tags](/advanced/build-tags) page for the full breakdown and when to use each tag.
+
+As a rough guide:
+
+- `noasm` has the largest impact — assembly provides 2–5× throughput improvements for zstd decompression and significant gains for S2 and huff0.
+- `nounsafe` has a smaller but measurable impact, mainly from disabling fast memory load/store paths.
+
+---
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Should I use zstd or S2?">
+    Use **zstd** when compression ratio matters — it consistently produces 10–30% smaller output than S2 on compressible data. Use **S2** when you need maximum throughput and can tolerate a larger compressed size. S2 can sustain 10,000+ MB/s on multi-core hardware; zstd tops out around 600 MB/s at its fastest level.
+  </Accordion>
+  <Accordion title="Is it safe to share a single encoder across goroutines?">
+    For stream encoding (`enc.Write` / `enc.Close`), no — one stream, one goroutine. For block encoding (`enc.EncodeAll`), yes — it is explicitly goroutine-safe. The pool pattern above is the recommended approach for concurrent stream compression.
+  </Accordion>
+  <Accordion title="Why is my first encode slow?">
+    Encoders and decoders initialize internal lookup tables lazily on first use. After the first encode/decode cycle, subsequent calls are fully warmed up. Keep encoder instances alive across requests using `sync.Pool` or a long-lived variable.
+  </Accordion>
+  <Accordion title="When should I use WithEncoderConcurrency(1)?">
+    When you need fully synchronous, deterministic behavior — for example in tests, or in environments where goroutine creation is undesirable. At concurrency 1, the encoder blocks on every write until compression is complete, with no background goroutines.
+  </Accordion>
+  <Accordion title="How do I limit memory usage for many concurrent decoders?">
+    Use `WithDecoderMaxWindow` to cap the decompression window size, and `WithDecodeAllCapLimit` to limit the maximum output size of `DecodeAll`. For pools of decoders, rely on `Reset` to reuse existing allocations rather than creating new decoders.
+  </Accordion>
+</AccordionGroup>

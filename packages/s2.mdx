@@ -1,0 +1,194 @@
+---
+title: "S2 Compression"
+description: "High-throughput Snappy-compatible compression with concurrent streams, random seeking, and three compression levels."
+---
+
+S2 is an extension of [Snappy](https://github.com/google/snappy) aimed at high throughput. It compresses concurrently across all available CPU cores, making it well-suited for high-volume data pipelines.
+
+<Note>
+  S2 can decode Snappy content, but Snappy cannot decode S2 content. You can migrate existing Snappy deployments to S2 without converting stored data.
+</Note>
+
+## Benefits over Snappy
+
+<CardGroup cols={2}>
+  <Card title="Better compression">
+    Typically 5–20% smaller output than Snappy across common data types, with up to 35% smaller for machine-generated data.
+  </Card>
+  <Card title="Faster throughput">
+    25–40% faster single-threaded compression than the Snappy Go implementation, and massively faster with concurrent streams.
+  </Card>
+  <Card title="Three compression levels">
+    Choose between `Encode` (fastest), `EncodeBetter`, and `EncodeBest` depending on your speed/ratio needs.
+  </Card>
+  <Card title="Concurrent streams">
+    Stream compression is distributed across all available CPU cores automatically.
+  </Card>
+  <Card title="Random seeking">
+    Index-based random access into compressed streams without full decompression.
+  </Card>
+  <Card title="Snappy output mode">
+    Produce Snappy-compatible output faster and with better compression than Snappy itself.
+  </Card>
+</CardGroup>
+
+## Stream compression
+
+Use `NewWriter` to create a streaming compressor that implements `io.WriteCloser`. The writer is always buffered — you do not need to wrap it in a `bufio.Writer`.
+
+```go
+func EncodeStream(src io.Reader, dst io.Writer) error {
+    enc := s2.NewWriter(dst)
+    _, err := io.Copy(enc, src)
+    if err != nil {
+        enc.Close()
+        return err
+    }
+    // Blocks until compression is done.
+    return enc.Close()
+}
+```
+
+<Note>
+  Always call `enc.Close()` to flush buffered data and release resources. Skipping it will produce incomplete output.
+</Note>
+
+For a single in-memory block you want to write as a stream, use `EncodeBuffer`. It takes ownership of the buffer until the stream is flushed or closed:
+
+```go
+func EncodeStream(src []byte, dst io.Writer) error {
+    enc := s2.NewWriter(dst)
+    // The encoder owns the buffer until Flush or Close is called.
+    err := enc.EncodeBuffer(src)
+    if err != nil {
+        enc.Close()
+        return err
+    }
+    // Blocks until compression is done.
+    return enc.Close()
+}
+```
+
+To improve throughput, reuse writers by calling `Reset(newWriter)` instead of allocating a new one for each stream.
+
+## Stream decompression
+
+Use `NewReader` to create a streaming decompressor that implements `io.Reader`.
+
+```go
+func DecodeStream(src io.Reader, dst io.Writer) error {
+    dec := s2.NewReader(src)
+    _, err := io.Copy(dst, dec)
+    return err
+}
+```
+
+You can reuse a reader by calling `Reset(newReader)`. To skip forward in the stream efficiently without decompressing skipped blocks, use `Skip(n int64)`.
+
+## Block compression
+
+For small payloads (under ~100 KB), block compression avoids stream overhead. Block functions run on a single goroutine.
+
+<Tabs>
+  <Tab title="Encode (fastest)">
+    ```go
+    // Compress src and return the result.
+    dst := s2.Encode(nil, src)
+
+    // With a pre-allocated destination:
+    dst = s2.Encode(make([]byte, s2.MaxEncodedLen(len(src))), src)
+    ```
+  </Tab>
+  <Tab title="EncodeBetter">
+    ```go
+    // Trade a little speed for better compression.
+    dst := s2.EncodeBetter(nil, src)
+    ```
+  </Tab>
+  <Tab title="EncodeBest">
+    ```go
+    // Best compression, slowest speed.
+    dst := s2.EncodeBest(nil, src)
+    ```
+  </Tab>
+  <Tab title="Decode">
+    ```go
+    // Decompress a block.
+    dst, err := s2.Decode(nil, src)
+
+    // With a pre-allocated destination:
+    dst, err = s2.Decode(make([]byte, 0, s2.DecodedLen(src)), src)
+    ```
+  </Tab>
+</Tabs>
+
+<Warning>
+  Block functions do not include CRC checksums. Data corruption may go undetected. Use stream compression when data integrity matters.
+</Warning>
+
+## Snappy compatibility
+
+S2 can produce fully Snappy-compatible output while still delivering higher throughput and better compression than Snappy:
+
+```go
+// WriterSnappyCompat produces Snappy-compatible framed output.
+enc := s2.NewWriter(dst, s2.WriterSnappyCompat())
+```
+
+Use this option when you need to produce output that existing Snappy decoders can read. S2 readers can always decode both S2 and Snappy streams without any special option.
+
+## Concurrent stream decompression
+
+For full-stream decompression where maximum throughput matters, use `DecodeConcurrent`. It decodes the entire stream using multiple goroutines:
+
+```go
+dec := s2.NewReader(src)
+// Use 8 goroutines for decompression.
+// Returns the number of bytes written and any error.
+written, err := dec.DecodeConcurrent(dst, 8)
+```
+
+Scaling example on a 16-core machine:
+
+| Input         | 1 CPU       | 4 CPUs      | 16 CPUs      |
+|---------------|-------------|-------------|--------------|
+| enwik10.s2    | 1303.5 MB/s | 4847.9 MB/s | 9592.1 MB/s  |
+| enwik10.snappy| 1098.6 MB/s | 3625.6 MB/s | 10818.2 MB/s |
+
+<Note>
+  `DecodeConcurrent` can only be used for full stream decompression without random seeking or mixing with regular reads.
+</Note>
+
+## Random seeking with Index
+
+S2 streams can include an index that enables random access without scanning the whole stream. The `s2c` tool adds an index by default.
+
+```go
+// Open an indexed S2 stream.
+rs := // an io.ReadSeeker over the .s2 file
+dec := s2.NewReader(rs)
+
+// Seek to byte offset 1MB in the uncompressed stream.
+err := dec.Seek(1 << 20, io.SeekStart)
+
+// Read from that position.
+_, err = io.Copy(dst, dec)
+```
+
+You can also create an index for an existing stream using `s2.Index`.
+
+## LZ4 conversion
+
+S2 can convert LZ4-compressed blocks to S2 format without full decompression, using the `LZ4Converter` type:
+
+```go
+import "github.com/klauspost/compress/s2"
+
+var conv s2.LZ4Converter
+
+// ConvertBlock converts an LZ4 block and appends it as an S2 block to dst.
+// Returns the converted bytes, uncompressed size, and any error.
+dst, uncompressedSize, err := conv.ConvertBlock(nil, lz4Block)
+```
+
+This is useful for migrating pipelines that produce LZ4 data to S2 without touching the original source. A `Snappy`-compatible output version is also available via `ConvertBlockSnappy`.

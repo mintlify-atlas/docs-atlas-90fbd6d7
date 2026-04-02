@@ -1,0 +1,210 @@
+---
+title: "Changelog"
+description: "Version history and release notes for klauspost/compress."
+---
+
+<Note>
+This changelog is sourced from the project README. For the full release history, see the [GitHub releases page](https://github.com/klauspost/compress/releases).
+</Note>
+
+## v1.18.x
+
+<AccordionGroup>
+  <Accordion title="v1.18.4 — Feb 9, 2026">
+    - gzhttp: Add zstandard to server handler wrapper [#1121](https://github.com/klauspost/compress/pull/1121)
+    - zstd: Add `ResetWithOptions` to encoder/decoder [#1122](https://github.com/klauspost/compress/pull/1122)
+    - gzhttp: Preserve qvalue when extra parameters follow in `Accept-Encoding` by @analytically [#1116](https://github.com/klauspost/compress/pull/1116)
+  </Accordion>
+
+  <Accordion title="v1.18.3 — Jan 16, 2026">
+    - Downstream CVE-2025-61728. See [golang/go#77102](https://github.com/golang/go/issues/77102).
+  </Accordion>
+
+  <Accordion title="v1.18.2 — Dec 1, 2025">
+    - flate: Fix invalid encoding on level 9 with single value input [#1115](https://github.com/klauspost/compress/pull/1115)
+    - flate: Reduce stateless allocations by @RXamzin [#1106](https://github.com/klauspost/compress/pull/1106)
+  </Accordion>
+
+  <Accordion title="v1.18.1 — Oct 20, 2025 (RETRACTED)">
+    <Warning>This release was retracted. Do not use v1.18.1.</Warning>
+
+    - zstd: Add simple `EncodeTo`/`DecodeTo` functions [#1079](https://github.com/klauspost/compress/pull/1079)
+    - zstd: Fix incorrect buffer size in dictionary encodes [#1059](https://github.com/klauspost/compress/pull/1059)
+    - s2: Check for cap, not len of buffer in `EncodeBetter`/`Best` by @vdarulis [#1080](https://github.com/klauspost/compress/pull/1080)
+    - zlib: Avoid extra allocation in `zlib.reader.Reset` by @travelpolicy [#1086](https://github.com/klauspost/compress/pull/1086)
+    - gzhttp: Remove redundant err check in `zstdReader` by @ryanfowler [#1090](https://github.com/klauspost/compress/pull/1090)
+    - flate: Faster load+store [#1104](https://github.com/klauspost/compress/pull/1104)
+    - flate: Simplify matchlen [#1101](https://github.com/klauspost/compress/pull/1101)
+    - flate: Use exact sizes for Huffman tables [#1103](https://github.com/klauspost/compress/pull/1103)
+  </Accordion>
+
+  <Accordion title="v1.18.0 — Feb 19, 2025">
+    - Add unsafe little endian loaders [#1036](https://github.com/klauspost/compress/pull/1036)
+    - fix: Check `r.err != nil` but return a nil value error `err` by @alingse [#1028](https://github.com/klauspost/compress/pull/1028)
+    - flate: Simplify L4-6 loading [#1043](https://github.com/klauspost/compress/pull/1043)
+    - flate: Simplify matchlen (remove asm) [#1045](https://github.com/klauspost/compress/pull/1045)
+    - s2: Improve small block compression speed without asm [#1048](https://github.com/klauspost/compress/pull/1048)
+    - flate: Fix matchlen L5+L6 [#1049](https://github.com/klauspost/compress/pull/1049)
+    - flate: Cleanup and reduce casts [#1050](https://github.com/klauspost/compress/pull/1050)
+  </Accordion>
+</AccordionGroup>
+
+## v1.17.x
+
+<AccordionGroup>
+  <Accordion title="v1.17.11 — Oct 11, 2024">
+    - zstd: Fix extra CRC written with multiple `Close` calls [#1017](https://github.com/klauspost/compress/pull/1017)
+    - s2: Don't use stack for index tables [#1014](https://github.com/klauspost/compress/pull/1014)
+    - gzhttp: No content-type on no body response code by @juliens [#1011](https://github.com/klauspost/compress/pull/1011)
+    - gzhttp: Do not set the content-type when response has no body by @kevinpollet [#1013](https://github.com/klauspost/compress/pull/1013)
+  </Accordion>
+
+  <Accordion title="v1.17.10 — Sep 23, 2024">
+    - gzhttp: Add `TransportAlwaysDecompress` option [#978](https://github.com/klauspost/compress/pull/978)
+    - gzhttp: Add supported decompress request body by @mirecl [#1002](https://github.com/klauspost/compress/pull/1002)
+    - s2: Add `EncodeBuffer` buffer recycling callback [#982](https://github.com/klauspost/compress/pull/982)
+    - zstd: Improve memory usage on small streaming encodes [#1007](https://github.com/klauspost/compress/pull/1007)
+    - flate: Read data written with partial flush by @vajexal [#996](https://github.com/klauspost/compress/pull/996)
+  </Accordion>
+
+  <Accordion title="v1.17.9 — Jun 12, 2024">
+    - s2: Reduce `ReadFrom` temporary allocations [#949](https://github.com/klauspost/compress/pull/949)
+    - flate, zstd: Shave some bytes off amd64 matchLen by @greatroar [#963](https://github.com/klauspost/compress/pull/963)
+    - Upgrade zip/zlib to 1.22.4 upstream [#970](https://github.com/klauspost/compress/pull/970) [#971](https://github.com/klauspost/compress/pull/971)
+    - zstd: `BuildDict` fails with RLE table [#951](https://github.com/klauspost/compress/pull/951)
+  </Accordion>
+
+  <Accordion title="v1.17.8 — Apr 9, 2024">
+    - zstd: Reject blocks where reserved values are not 0 [#885](https://github.com/klauspost/compress/pull/885)
+    - zstd: Add RLE detection and encoding [#938](https://github.com/klauspost/compress/pull/938)
+  </Accordion>
+
+  <Accordion title="v1.17.7 — Feb 21, 2024">
+    - s2: Add `AsyncFlush` method — complete the block without flushing by @Jille [#927](https://github.com/klauspost/compress/pull/927)
+    - s2: Fix literal+repeat exceeds dst crash [#930](https://github.com/klauspost/compress/pull/930)
+  </Accordion>
+
+  <Accordion title="v1.17.6 — Feb 5, 2024">
+    - zstd: Fix incorrect repeat coding in best mode [#923](https://github.com/klauspost/compress/pull/923)
+    - s2: Fix `DecodeConcurrent` deadlock on errors [#925](https://github.com/klauspost/compress/pull/925)
+  </Accordion>
+
+  <Accordion title="v1.17.5 — Jan 26, 2024">
+    - flate: Fix reset with dictionary on custom window encodes [#912](https://github.com/klauspost/compress/pull/912)
+    - zstd: Add frame header encoding and stripping [#908](https://github.com/klauspost/compress/pull/908)
+    - zstd: Limit better/best default window to 8MB [#913](https://github.com/klauspost/compress/pull/913)
+    - zstd: Speed improvements by @greatroar [#896](https://github.com/klauspost/compress/pull/896) [#910](https://github.com/klauspost/compress/pull/910)
+    - s2: Fix callbacks for skippable blocks and disallow 0xfe (Padding) by @Jille [#916](https://github.com/klauspost/compress/pull/916) [#917](https://github.com/klauspost/compress/pull/917) [#919](https://github.com/klauspost/compress/pull/919) [#918](https://github.com/klauspost/compress/pull/918)
+  </Accordion>
+
+  <Accordion title="v1.17.4 — Dec 1, 2023">
+    - huff0: Speed up symbol counting by @greatroar [#887](https://github.com/klauspost/compress/pull/887)
+    - huff0: Remove `byteReader` by @greatroar [#886](https://github.com/klauspost/compress/pull/886)
+    - gzhttp: Allow overriding decompression on transport [#892](https://github.com/klauspost/compress/pull/892)
+    - gzhttp: Clamp compression level [#890](https://github.com/klauspost/compress/pull/890)
+    - gzip: Error out if reserved bits are set [#891](https://github.com/klauspost/compress/pull/891)
+  </Accordion>
+
+  <Accordion title="v1.17.3 — Nov 15, 2023">
+    - fse: Fix max header size [#881](https://github.com/klauspost/compress/pull/881)
+    - zstd: Improve better/best compression [#877](https://github.com/klauspost/compress/pull/877)
+    - gzhttp: Fix missing content type on `Close` [#883](https://github.com/klauspost/compress/pull/883)
+  </Accordion>
+
+  <Accordion title="v1.17.2 — Oct 22, 2023">
+    - zstd: Fix rare `*CORRUPTION*` output in "best" mode [#876](https://github.com/klauspost/compress/pull/876)
+  </Accordion>
+
+  <Accordion title="v1.17.1 — Oct 14, 2023">
+    - s2: Fix S2 "best" dictionary wrong encoding [#871](https://github.com/klauspost/compress/pull/871)
+    - flate: Reduce allocations in decompressor and minor code improvements by @fakefloordiv [#869](https://github.com/klauspost/compress/pull/869)
+    - s2: Fix `EstimateBlockSize` on 6 and 7 length input [#867](https://github.com/klauspost/compress/pull/867)
+  </Accordion>
+
+  <Accordion title="v1.17.0 — Sep 19, 2023">
+    - Add experimental dictionary builder [#853](https://github.com/klauspost/compress/pull/853)
+    - Add xerial snappy read/writer [#838](https://github.com/klauspost/compress/pull/838)
+    - flate: Add limited window compression [#843](https://github.com/klauspost/compress/pull/843)
+    - s2: Do 2 overlapping match checks [#839](https://github.com/klauspost/compress/pull/839)
+    - flate: Add amd64 assembly matchlen [#837](https://github.com/klauspost/compress/pull/837)
+    - gzip: Copy `bufio.Reader` on Reset by @thatguystone [#860](https://github.com/klauspost/compress/pull/860)
+  </Accordion>
+</AccordionGroup>
+
+## Older releases
+
+<AccordionGroup>
+  <Accordion title="v1.16.x">
+    **v1.16.7 — Jul 1, 2023**
+    - zstd: Fix default level first dictionary encode [#829](https://github.com/klauspost/compress/pull/829)
+    - s2: Add `GetBufferCapacity()` method by @GiedriusS [#832](https://github.com/klauspost/compress/pull/832)
+
+    **v1.16.6 — Jun 13, 2023**
+    - zstd: Correctly ignore `WithEncoderPadding(1)` by @ianlancetaylor [#806](https://github.com/klauspost/compress/pull/806)
+    - zstd: Add amd64 match length assembly [#824](https://github.com/klauspost/compress/pull/824)
+    - gzhttp: Handle informational headers by @rtribotte [#815](https://github.com/klauspost/compress/pull/815)
+    - s2: Improve Better compression slightly [#663](https://github.com/klauspost/compress/pull/663)
+
+    **v1.16.5 — Apr 16, 2023**
+    - zstd: `readByte` needs to use `io.ReadFull` by @jnoxon [#802](https://github.com/klauspost/compress/pull/802)
+    - gzip: Fix `WriterTo` after initial read [#804](https://github.com/klauspost/compress/pull/804)
+
+    **v1.16.4 — Apr 5, 2023**
+    - zstd: Improve zstd best efficiency by @greatroar and @klauspost [#784](https://github.com/klauspost/compress/pull/784)
+    - zstd: Respect `WithAllLitEntropyCompression` [#792](https://github.com/klauspost/compress/pull/792)
+    - zstd: Fix amd64 not always detecting corrupt data [#785](https://github.com/klauspost/compress/pull/785)
+    - s2: Fix huge block overflow [#779](https://github.com/klauspost/compress/pull/779)
+    - gzhttp: Support `ResponseWriter` `Unwrap()` in gzhttp handler by @jgimenez [#799](https://github.com/klauspost/compress/pull/799)
+
+    **v1.16.1 — Mar 13, 2023**
+    - zstd: Speed up and improve best encoder by @greatroar [#776](https://github.com/klauspost/compress/pull/776)
+    - gzhttp: Add optional BREACH mitigation [#762](https://github.com/klauspost/compress/pull/762)
+    - s2: Add Intel LZ4s converter [#766](https://github.com/klauspost/compress/pull/766)
+    - huff0: Speed up `compress1xDo` by @greatroar [#774](https://github.com/klauspost/compress/pull/774)
+
+    **v1.16.0 — Feb 26, 2023**
+    - s2: Add Dictionary support [#685](https://github.com/klauspost/compress/pull/685)
+    - s2: Add compression size estimate [#752](https://github.com/klauspost/compress/pull/752)
+    - s2: Add support for custom stream encoder [#755](https://github.com/klauspost/compress/pull/755)
+    - s2: Add LZ4 block converter [#748](https://github.com/klauspost/compress/pull/748)
+    - s2: Support `io.ReaderAt` in `ReadSeeker` [#747](https://github.com/klauspost/compress/pull/747)
+    - s2c/s2sx: Use concurrent decoding [#746](https://github.com/klauspost/compress/pull/746)
+  </Accordion>
+
+  <Accordion title="v1.15.x">
+    **v1.15.15 — Jan 21, 2023**
+    - deflate: Improve level 7-9 [#739](https://github.com/klauspost/compress/pull/739)
+    - zstd: Add delta encoding support by @greatroar [#728](https://github.com/klauspost/compress/pull/728)
+    - zstd: Various speed improvements by @greatroar [#741](https://github.com/klauspost/compress/pull/741) [#734](https://github.com/klauspost/compress/pull/734) [#736](https://github.com/klauspost/compress/pull/736) [#744](https://github.com/klauspost/compress/pull/744)
+    - gzhttp: Add `SuffixETag()` and `DropETag()` options to prevent ETag collisions on compressed responses by @willbicks [#740](https://github.com/klauspost/compress/pull/740)
+
+    **v1.15.14 — Jan 3, 2023**
+    - flate: Improve speed in big stateless blocks [#718](https://github.com/klauspost/compress/pull/718)
+    - zstd: Minor speed tweaks by @greatroar [#716](https://github.com/klauspost/compress/pull/716) [#720](https://github.com/klauspost/compress/pull/720)
+    - Export `NoGzipResponseWriter` for custom `ResponseWriter` wrappers by @harshavardhana [#722](https://github.com/klauspost/compress/pull/722)
+
+    **v1.15.13 — Dec 11, 2022**
+    - zstd: Add `MaxEncodedSize` to encoder [#691](https://github.com/klauspost/compress/pull/691)
+    - zstd: Various tweaks and improvements [#693](https://github.com/klauspost/compress/pull/693) through [#708](https://github.com/klauspost/compress/pull/708)
+
+    **v1.15.12 — Oct 26, 2022**
+    - zstd: Tweak decoder allocs [#680](https://github.com/klauspost/compress/pull/680)
+    - gzhttp: Always delete `HeaderNoCompression` [#683](https://github.com/klauspost/compress/pull/683)
+
+    **v1.15.11 — Sep 26, 2022**
+    - flate: Improve level 1-3 compression [#678](https://github.com/klauspost/compress/pull/678)
+    - zstd: Improve "best" compression by @nightwolfz [#677](https://github.com/klauspost/compress/pull/677)
+    - zstd: Fix and reduce decompression allocations [#668](https://github.com/klauspost/compress/pull/668)
+
+    **v1.15.10 — Sep 16, 2022**
+    - zstd: Add `WithDecodeAllCapLimit` [#649](https://github.com/klauspost/compress/pull/649)
+    - Add Go 1.19, deprecate Go 1.16 [#651](https://github.com/klauspost/compress/pull/651)
+    - flate: Improve level 5+6 compression [#656](https://github.com/klauspost/compress/pull/656)
+    - zstd: Improve "better" compression [#657](https://github.com/klauspost/compress/pull/657)
+    - s2: Improve "best" and "better" compression [#658](https://github.com/klauspost/compress/pull/658) [#635](https://github.com/klauspost/compress/pull/635)
+  </Accordion>
+
+  <Accordion title="v1.14.x and earlier">
+    For changes prior to v1.15.x, see the [GitHub releases page](https://github.com/klauspost/compress/releases) or the project [README changelog section](https://github.com/klauspost/compress#changelog).
+  </Accordion>
+</AccordionGroup>

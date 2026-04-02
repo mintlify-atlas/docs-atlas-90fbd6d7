@@ -1,0 +1,152 @@
+---
+title: "Build Tags"
+description: "Control assembly and unsafe memory access in klauspost/compress using the noasm and nounsafe build tags."
+---
+
+`klauspost/compress` ships with hand-written assembly for amd64 (and arm64 for some packages) that provides significant throughput improvements. It also uses the `unsafe` package in several hot paths for fast, bounds-check-free memory loads. Two build tags let you opt out of either or both of these optimizations.
+
+---
+
+## `nounsafe` — disable the unsafe package
+
+```bash
+go build -tags nounsafe ./...
+go test -tags nounsafe ./...
+```
+
+When you set `nounsafe`, every use of `unsafe.Pointer` and related patterns across the library is replaced with equivalent safe Go code. This affects:
+
+- Fast little-endian multi-byte loads used in huff0, FSE, S2, and deflate
+- Some zero-copy slice header manipulation in inner loops
+- Internal buffer aliasing tricks that avoid copies
+
+**When to use it:**
+
+- Security audits or compliance requirements that prohibit `unsafe`
+- Running `go vet` or static analysis tools that flag `unsafe` usage
+- Platforms or environments with strict memory safety policies
+
+The performance impact is moderate — typically a **5–15% throughput reduction** depending on the workload, since the hot paths fall back to standard indexed slice access with bounds checking.
+
+---
+
+## `noasm` — disable all assembly
+
+```bash
+go build -tags noasm ./...
+go test -tags noasm ./...
+```
+
+When you set `noasm`, all platform-specific assembly files are excluded and the library falls back to pure Go implementations. Assembly is present for:
+
+| Package  | Assembly targets         | Accelerated operations                              |
+|----------|--------------------------|-----------------------------------------------------|
+| `zstd`   | amd64                    | Decompression (sequence decoding, literal copy), xxhash, match length |
+| `huff0`  | amd64                    | `Decompress1X`, `Decompress4X`, `Compress1X`        |
+| `fse`    | amd64                    | `buildDtable` (decoding table construction)         |
+| `s2`     | amd64, arm64             | Encoding and decoding inner loops                   |
+| `flate`  | amd64                    | `matchLen`, histogram, hash operations              |
+
+**When to use it:**
+
+- Platforms without supported assembly (e.g., RISC-V, MIPS, 32-bit architectures)
+- Debugging compression bugs where assembly paths complicate stack traces
+- Cross-compilation targets where the host assembler produces unexpected output
+- Fuzzing harnesses where pure Go is easier to instrument
+
+<Warning>
+Disabling assembly has a significant performance cost. zstd decompression in particular relies heavily on amd64 assembly — expect **2–5× lower throughput** compared to the default build. Benchmark your application before deploying `noasm` in production.
+</Warning>
+
+---
+
+## Combining both tags
+
+You can apply both tags simultaneously for a fully safe, fully portable build:
+
+```bash
+go build -tags nounsafe,noasm ./...
+```
+
+This produces a binary that uses only standard Go primitives, with no assembly and no `unsafe`. It is the most portable configuration and the easiest to audit, but also the slowest.
+
+---
+
+## Applying build tags
+
+### Command line
+
+```bash
+# Build with a single tag
+go build -tags noasm .
+
+# Build with both tags
+go build -tags "nounsafe noasm" .
+# or equivalently
+go build -tags nounsafe,noasm .
+
+# Run tests with a tag
+go test -tags noasm ./...
+```
+
+### In a Makefile
+
+```makefile
+build-safe:
+    go build -tags nounsafe,noasm -o myapp .
+
+build-default:
+    go build -o myapp .
+```
+
+### In `GOFLAGS` (environment-wide)
+
+```bash
+export GOFLAGS="-tags=noasm"
+go build ./...  # noasm applies to all build commands in this shell
+```
+
+---
+
+## Performance impact table
+
+Approximate throughput relative to the default (assembly + unsafe) build, measured on amd64:
+
+| Configuration           | zstd decode | zstd encode | S2 encode  | huff0 decode |
+|-------------------------|-------------|-------------|------------|--------------|
+| Default (asm + unsafe)  | 100%        | 100%        | 100%       | 100%         |
+| `nounsafe` only         | ~90–95%     | ~88–93%     | ~85–92%    | ~90–95%      |
+| `noasm` only            | ~25–45%     | ~60–75%     | ~55–70%    | ~30–50%      |
+| `nounsafe,noasm`        | ~22–40%     | ~55–70%     | ~50–65%    | ~28–48%      |
+
+<Note>
+These numbers are approximations. Actual impact varies with CPU microarchitecture, block size, and compressibility of the data. Always benchmark with your own workload and hardware.
+</Note>
+
+The S2 README includes concrete numbers for the no-assembly case. For example, concurrent stream decompression of `sofia-air-quality-dataset.tar.s2` across 16 cores:
+
+| Build         | Throughput   |
+|---------------|--------------|
+| With asm      | 11,439 MB/s  |
+| Without asm   |  9,621 MB/s  |
+
+For single-core workloads the gap is proportionally larger because the assembly speedup is not diluted by synchronization overhead.
+
+---
+
+## Frequently asked questions
+
+<AccordionGroup>
+  <Accordion title="Do these tags affect third-party packages that import klauspost/compress?">
+    Yes. Build tags propagate to all packages in the dependency graph during a given build invocation. If you pass `-tags noasm` to `go build`, every package compiled in that build — including klauspost/compress and anything that imports it — will use the `noasm` code paths.
+  </Accordion>
+  <Accordion title="Can I enable noasm for only one package at a time?">
+    Not with standard Go build tags. Build tags apply to the entire build graph. If you need mixed behavior, you would need to fork the relevant package or use build constraints inside your own adapter layer.
+  </Accordion>
+  <Accordion title="Does noasm affect the zstd frame format?">
+    No. The output format is identical regardless of whether assembly is used. Data compressed with one build can be decompressed by any other build. The tags only affect performance, not correctness or compatibility.
+  </Accordion>
+  <Accordion title="Should I use noasm on 32-bit platforms?">
+    Yes. The library notes that it is heavily optimized for 64-bit processors and will be significantly slower on 32-bit systems even with assembly enabled (since the assembly targets 64-bit registers). On 32-bit targets, `noasm` avoids potential issues with assembly that assumes 64-bit addressing and has little additional cost.
+  </Accordion>
+</AccordionGroup>

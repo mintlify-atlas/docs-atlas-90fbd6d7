@@ -1,80 +1,176 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quick Start"
+description: "Get up and running with klauspost/compress in minutes using working code examples."
 ---
 
-## Get started in three steps
+This guide covers three common scenarios: replacing the standard library's gzip, using zstd for better performance, and using S2 for maximum throughput.
 
-Get your documentation site running locally and make your first customization.
+## Drop-in gzip replacement
 
-### Step 1: Set up your local environment
+If you already use the standard library's `compress/gzip`, switching to klauspost/compress is a one-line change. The API is identical.
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<CodeGroup>
 
-### Step 2: Deploy your changes
+```go Before (stdlib)
+import "compress/gzip"
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+func compressFile(src, dst string) error {
+    in, _ := os.Open(src)
+    defer in.Close()
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    out, _ := os.Create(dst)
+    defer out.Close()
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    w := gzip.NewWriter(out)
+    defer w.Close()
 
-### Step 3: Go live
+    _, err := io.Copy(w, in)
+    return err
+}
+```
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+```go After (klauspost)
+import "github.com/klauspost/compress/gzip"
 
-## Next steps
+func compressFile(src, dst string) error {
+    in, _ := os.Open(src)
+    defer in.Close()
 
-Now that you have your docs running, explore these key features:
+    out, _ := os.Create(dst)
+    defer out.Close()
 
-<CardGroup cols={2}>
+    w := gzip.NewWriter(out)
+    defer w.Close()
 
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
+    _, err := io.Copy(w, in)
+    return err
+}
+```
 
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
+</CodeGroup>
 
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
+The same pattern applies to `compress/flate`, `archive/zip`, and `compress/zlib` — just update the import path. See [Deflate, Gzip & Zip](/packages/deflate-gzip-zip) for the full import path table.
 
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
+## Compress and decompress with zstd
 
-</CardGroup>
+zstd provides significantly better compression ratios at comparable or faster speeds. Use it when you control both the writer and reader.
 
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
+<Steps>
+  <Step title="Compress a stream">
+    ```go
+    package main
+
+    import (
+        "io"
+        "github.com/klauspost/compress/zstd"
+    )
+
+    // Compress reads from in, compresses with zstd, and writes to out.
+    func Compress(in io.Reader, out io.Writer) error {
+        enc, err := zstd.NewWriter(out)
+        if err != nil {
+            return err
+        }
+        _, err = io.Copy(enc, in)
+        if err != nil {
+            enc.Close()
+            return err
+        }
+        return enc.Close()
+    }
+    ```
+
+    <Note>Always call `Close()` even on error. Failing to do so leaks resources and produces an incomplete compressed stream.</Note>
+  </Step>
+  <Step title="Decompress a stream">
+    ```go
+    // Decompress reads zstd-compressed data from in and writes plaintext to out.
+    func Decompress(in io.Reader, out io.Writer) error {
+        dec, err := zstd.NewReader(in)
+        if err != nil {
+            return err
+        }
+        defer dec.Close()
+        _, err = io.Copy(out, dec)
+        return err
+    }
+    ```
+  </Step>
+  <Step title="Reuse encoders and decoders for performance">
+    Allocating a new encoder or decoder for every operation is wasteful. Use `Reset()` to reuse them across calls:
+
+    ```go
+    enc, _ := zstd.NewWriter(nil)
+    defer enc.Close()
+
+    // Reuse for each output writer
+    for _, out := range writers {
+        enc.Reset(out)
+        io.Copy(enc, input)
+        enc.Close()
+    }
+    ```
+  </Step>
+</Steps>
+
+## High-throughput streaming with S2
+
+S2 is designed for maximum throughput when compressing large volumes of data. It uses concurrent goroutines to compress blocks in parallel.
+
+<Steps>
+  <Step title="Create a streaming S2 writer">
+    ```go
+    package main
+
+    import (
+        "io"
+        "github.com/klauspost/compress/s2"
+    )
+
+    func CompressS2(src io.Reader, dst io.Writer) error {
+        enc := s2.NewWriter(dst)
+        _, err := io.Copy(enc, src)
+        if err != nil {
+            enc.Close()
+            return err
+        }
+        return enc.Close()
+    }
+    ```
+  </Step>
+  <Step title="Decompress an S2 stream">
+    ```go
+    func DecompressS2(src io.Reader, dst io.Writer) error {
+        dec := s2.NewReader(src)
+        _, err := io.Copy(dst, dec)
+        return err
+    }
+    ```
+  </Step>
+  <Step title="Reuse the writer with Reset">
+    ```go
+    enc := s2.NewWriter(nil)
+    defer enc.Close()
+
+    for _, out := range writers {
+        enc.Reset(out)
+        io.Copy(enc, input)
+        enc.Close()
+    }
+    ```
+  </Step>
+</Steps>
+
+## Choose the right package
+
+| Use case | Recommended package |
+|----------|-------------------|
+| Existing code using stdlib gzip | `github.com/klauspost/compress/gzip` |
+| Existing code using golang/snappy | `github.com/klauspost/compress/snappy` |
+| Best compression ratio (new projects) | `github.com/klauspost/compress/zstd` |
+| Maximum throughput (new projects) | `github.com/klauspost/compress/s2` |
+| HTTP server compression | `github.com/klauspost/compress/gzhttp` |
+
+<Tip>
+For new projects where you control both sides of the wire, zstd is usually the best default choice. It offers excellent compression ratios and is faster than gzip at comparable compression levels.
+</Tip>

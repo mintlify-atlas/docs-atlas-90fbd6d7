@@ -1,0 +1,389 @@
+---
+title: "Benchmarks"
+description: "Performance comparisons for all compression packages in klauspost/compress across deflate/gzip, zstd, S2, and gzhttp."
+---
+
+## Overview
+
+All benchmarks below are extracted directly from the source READMEs of each sub-package. Results vary by platform, CPU architecture, and data type. Unless noted otherwise:
+
+- AMD64 assembly is used where available.
+- Results reflect real-world corpus files, not synthetic data.
+- MB/s values are mebibytes per second (2^20 bytes).
+
+<Note>
+Benchmark numbers reflect the state of the code at the time each README was last updated and may not reflect the current release. Always run your own benchmarks on representative data for production decisions.
+</Note>
+
+<Tabs>
+  <Tab title="Deflate / Gzip">
+
+## Deflate / Gzip vs stdlib
+
+The `flate`, `gzip`, `zip`, and `zlib` packages are drop-in replacements for the standard library equivalents. Typical compression speed is approximately **2x** faster than the stdlib packages.
+
+For a detailed, interactive spreadsheet of compression performance by level, see the [compression performance spreadsheet](https://docs.google.com/spreadsheets/d/1nuNE2nPfuINCZJRMt6wFWhKpToF95I47XjSsc-1rbPQ/edit?usp=sharing).
+
+Key characteristics: memory usage is typically ~1 MB for a `Writer` (on par with stdlib), decompression speedup is mostly from a faster CRC32 implementation, and stateless compression (`StatelessDeflate` / level `-3`) is available for scenarios with thousands of concurrent, low-activity compressors.
+
+</Tab>
+  <Tab title="zstd">
+
+## zstd benchmarks
+
+Benchmarks use the [Silesia Corpus](http://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip) and other public datasets. `zskp` is this package; `zstd` is the Datadog cgo library; `gzstd`/`gzkp` are gzip stdlib and this package respectively.
+
+Level mapping for `zskp`:
+- Level 1 → Fastest (~zstd level 1)
+- Level 2 → Default (~zstd level 3)
+- Level 3 → Better (~zstd level 7)
+- Level 4 → Best (~zstd level 11)
+
+### Silesia corpus (211 MB)
+
+```
+file        out   level  insize      outsize     millis  mb/s
+silesia.tar zskp  1      211947520   73821326    634     318.47
+silesia.tar zskp  2      211947520   67655404    1508    133.96
+silesia.tar zskp  3      211947520   64746933    3000    67.37
+silesia.tar zskp  4      211947520   60073508    16926   11.94
+
+silesia.tar zstd  1      211947520   73605392    543     371.56
+silesia.tar zstd  3      211947520   66793289    864     233.68
+silesia.tar zstd  6      211947520   62916450    1913    105.66
+silesia.tar zstd  9      211947520   60212393    5063    39.92
+
+silesia.tar gzstd 1      211947520   80007735    1498    134.87
+silesia.tar gzkp  1      211947520   80088272    1009    200.31
+```
+
+### GOB stream — highly compressible binary (1.9 GB)
+
+```
+file        out   level  insize       outsize      millis  mb/s
+gob-stream  zskp  1      1911399616   233948096    3230    564.34
+gob-stream  zskp  2      1911399616   203997694    4997    364.73
+gob-stream  zskp  3      1911399616   173526523    13435   135.68
+gob-stream  zskp  4      1911399616   162195235    47559   38.33
+
+gob-stream  zstd  1      1911399616   249810424    2637    691.26
+gob-stream  zstd  3      1911399616   208192146    3490    522.31
+gob-stream  zstd  6      1911399616   193632038    6687    272.56
+gob-stream  zstd  9      1911399616   177620386    16175   112.70
+
+gob-stream  gzstd 1      1911399616   357382013    9046    201.49
+gob-stream  gzkp  1      1911399616   359136669    4885    373.08
+```
+
+### English Wikipedia (enwik9, 1 GB)
+
+```
+file    out   level  insize       outsize      millis  mb/s
+enwik9  zskp  1      1000000000   343833605    3687    258.64
+enwik9  zskp  2      1000000000   317001237    7672    124.29
+enwik9  zskp  3      1000000000   291915823    15923   59.89
+enwik9  zskp  4      1000000000   261710291    77697   12.27
+
+enwik9  zstd  1      1000000000   358072021    3110    306.65
+enwik9  zstd  3      1000000000   313734672    4784    199.35
+enwik9  zstd  6      1000000000   295138875    10290   92.68
+enwik9  zstd  9      1000000000   278348700    28549   33.40
+
+enwik9  gzstd 1      1000000000   382578136    8608    110.78
+enwik9  gzkp  1      1000000000   382781160    5628    169.45
+```
+
+### Highly compressible JSON (6.2 GB)
+
+```
+file                         out   level  insize       outsize      millis  mb/s
+github-june-2days-2019.json  zskp  1      6273951764   697439532    9789    611.17
+github-june-2days-2019.json  zskp  2      6273951764   610876538    18553   322.49
+github-june-2days-2019.json  zskp  3      6273951764   517662858    44186   135.41
+github-june-2days-2019.json  zskp  4      6273951764   464617114    165373  36.18
+
+github-june-2days-2019.json  zstd  1      6273951764   766284037    8450    708.00
+github-june-2days-2019.json  zstd  3      6273951764   661889476    10927   547.57
+github-june-2days-2019.json  zstd  6      6273951764   642756859    22996   260.18
+github-june-2days-2019.json  zstd  9      6273951764   601974523    52413   114.16
+
+github-june-2days-2019.json  gzstd 1      6273951764   1164397768   26793   223.32
+github-june-2days-2019.json  gzkp  1      6273951764   1120631856   17693   338.16
+```
+
+### VM image — Linux (8.5 GB)
+
+```
+file                  out   level  insize       outsize      millis  mb/s
+rawstudio-mint14.tar  zskp  1      8558382592   3718400221   18206   448.29
+rawstudio-mint14.tar  zskp  2      8558382592   3326118337   37074   220.15
+rawstudio-mint14.tar  zskp  3      8558382592   3163842361   87306   93.49
+rawstudio-mint14.tar  zskp  4      8558382592   2970480650   783862  10.41
+
+rawstudio-mint14.tar  zstd  1      8558382592   3609250104   17136   476.27
+rawstudio-mint14.tar  zstd  3      8558382592   3341679997   29262   278.92
+rawstudio-mint14.tar  zstd  6      8558382592   3235846406   77904   104.77
+rawstudio-mint14.tar  zstd  9      8558382592   3160778861   140946  57.91
+
+rawstudio-mint14.tar  gzstd 1      8558382592   3926234992   51345   158.96
+rawstudio-mint14.tar  gzkp  1      8558382592   3960117298   36722   222.26
+```
+
+### CSV data — NYC taxi (3.3 GB)
+
+```
+file                   out   level  insize       outsize      millis  mb/s
+nyc-taxi-data-10M.csv  zskp  1      3325605752   641319332    9462    335.17
+nyc-taxi-data-10M.csv  zskp  2      3325605752   588976126    17570   180.50
+nyc-taxi-data-10M.csv  zskp  3      3325605752   529329260    32432   97.79
+nyc-taxi-data-10M.csv  zskp  4      3325605752   474949772    138025  22.98
+
+nyc-taxi-data-10M.csv  zstd  1      3325605752   687399637    8233    385.18
+nyc-taxi-data-10M.csv  zstd  3      3325605752   598514411    10065   315.07
+nyc-taxi-data-10M.csv  zstd  6      3325605752   570522953    20038   158.27
+nyc-taxi-data-10M.csv  zstd  9      3325605752   517554797    64565   49.12
+
+nyc-taxi-data-10M.csv  gzstd 1      3325605752   928654908    21270   149.11
+nyc-taxi-data-10M.csv  gzkp  1      3325605752   922273214    13929   227.68
+```
+
+### zstd decompressor benchmarks
+
+Running on AMD Ryzen 9 3950X 16-Core Processor with AMD64 assembly:
+
+```
+BenchmarkDecoderSilesia-32     5    206878840 ns/op  1024.50 MB/s  49808 B/op   43 allocs/op
+BenchmarkDecoderEnwik9-32      1   1271809000 ns/op   786.28 MB/s  72048 B/op   52 allocs/op
+
+Concurrent blocks:
+BenchmarkDecoder_DecodeAllParallel/kppkn.gtb.zst-32       67356   17857 ns/op  10321.96 MB/s   22.48 pct   102 B/op   0 allocs/op
+BenchmarkDecoder_DecodeAllParallel/geo.protodata.zst-32  266656    4421 ns/op  26823.21 MB/s   11.89 pct    19 B/op   0 allocs/op
+BenchmarkDecoder_DecodeAllParallel/plrabn12.txt.zst-32    20992   56842 ns/op   8477.17 MB/s   39.90 pct   754 B/op   0 allocs/op
+BenchmarkDecoder_DecodeAllParallel/lcet10.txt.zst-32      27456   43932 ns/op   9714.01 MB/s   33.27 pct   524 B/op   0 allocs/op
+BenchmarkDecoder_DecodeAllParallel/asyoulik.txt.zst-32    78432   15047 ns/op   8319.15 MB/s   40.34 pct    66 B/op   0 allocs/op
+BenchmarkDecoder_DecodeAllParallel/alice29.txt.zst-32     65800   18436 ns/op   8249.63 MB/s   37.75 pct    88 B/op   0 allocs/op
+BenchmarkDecoder_DecodeAllParallel/html_x_4.zst-32       102993   11523 ns/op  35546.09 MB/s    3.637 pct  143 B/op   0 allocs/op
+BenchmarkDecoder_DecodeAllParallel/paper-100k.pdf.zst-32 1000000   1070 ns/op  95720.98 MB/s   80.53 pct    3 B/op    0 allocs/op
+BenchmarkDecoder_DecodeAllParallel/fireworks.jpeg.zst-32  749802   1752 ns/op  70272.35 MB/s  100.0 pct     5 B/op    0 allocs/op
+BenchmarkDecoder_DecodeAllParallel/urls.10K.zst-32        22640   52934 ns/op  13263.37 MB/s   26.25 pct  1014 B/op   0 allocs/op
+BenchmarkDecoder_DecodeAllParallel/html.zst-32           226412    5232 ns/op  19572.27 MB/s   14.49 pct    20 B/op   0 allocs/op
+BenchmarkDecoder_DecodeAllParallel/comp-data.bin.zst-32  923041    1276 ns/op   3194.71 MB/s   31.26 pct     0 B/op   0 allocs/op
+```
+
+  </Tab>
+  <Tab title="S2">
+
+## S2 benchmarks
+
+S2 is benchmarked against Snappy. All throughput figures are in MB/s. Benchmarks run on a 16-core (32-thread) machine.
+
+### Compression speed vs Snappy (16 cores and 1 CPU)
+
+| File | S2 Speed | S2 Throughput | S2 % smaller | S2 "better" | "better" throughput | "better" % smaller |
+|------|----------|---------------|--------------|-------------|---------------------|--------------------|
+| rawstudio-mint14.tar | 16.33x | 10556 MB/s | 8.0% | 6.04x | 5252 MB/s | 14.7% |
+| (1 CPU) | 1.08x | 940 MB/s | — | 0.46x | 400 MB/s | — |
+| github-june-2days-2019.json | 16.51x | 15224 MB/s | 31.70% | 9.47x | 8734 MB/s | 37.71% |
+| (1 CPU) | 1.26x | 1157 MB/s | — | 0.60x | 556 MB/s | — |
+| github-ranks-backup.bin | 15.14x | 12598 MB/s | -5.76% | 6.23x | 5675 MB/s | 3.62% |
+| (1 CPU) | 1.02x | 932 MB/s | — | 0.47x | 432 MB/s | — |
+| consensus.db.10gb | 11.21x | 12116 MB/s | 15.95% | 3.24x | 3500 MB/s | 18.00% |
+| (1 CPU) | 1.05x | 1135 MB/s | — | 0.27x | 292 MB/s | — |
+| apache.log | 8.55x | 16673 MB/s | 20.54% | 5.85x | 11420 MB/s | 24.97% |
+| (1 CPU) | 1.91x | 1771 MB/s | — | 0.53x | 1041 MB/s | — |
+| gob-stream | 15.76x | 14357 MB/s | 24.01% | 8.67x | 7891 MB/s | 33.68% |
+| (1 CPU) | 1.17x | 1064 MB/s | — | 0.65x | 595 MB/s | — |
+| silesia.tar | 11.23x | 6520 MB/s | 5.9% | 5.35x | 3109 MB/s | 15.88% |
+| (1 CPU) | 1.05x | 607 MB/s | — | 0.52x | 304 MB/s | — |
+| enwik9 | 19.28x | 8440 MB/s | 4.04% | 9.31x | 4076 MB/s | 18.04% |
+| (1 CPU) | 1.12x | 488 MB/s | — | 0.57x | 250 MB/s | — |
+
+**Legend:**
+- `S2 Speed`: Speed of S2 relative to Snappy using 16 cores / 1 core.
+- `S2 Throughput`: Absolute throughput of S2.
+- `S2 % smaller`: Size reduction vs Snappy output.
+- `S2 "better"`: Speed in "better" compression mode relative to Snappy.
+- `"better" throughput`: Absolute throughput in "better" mode.
+- `"better" % smaller`: Size reduction in "better" mode vs Snappy.
+
+### Decompression speed vs Snappy (single core)
+
+| File | S2 Throughput | vs Snappy | Better Throughput | vs Snappy |
+|------|---------------|-----------|-------------------|-----------|
+| rawstudio-mint14.tar | 2117 MB/s | 1.14x | 1738 MB/s | 0.94x |
+| github-june-2days-2019.json | 2401 MB/s | 1.25x | 2307 MB/s | 1.20x |
+| github-ranks-backup.bin | 2075 MB/s | 0.98x | 1764 MB/s | 0.83x |
+| consensus.db.10gb | 2967 MB/s | 1.05x | 2885 MB/s | 1.02x |
+| adresser.json | 4141 MB/s | 1.07x | 4184 MB/s | 1.08x |
+| gob-stream | 2264 MB/s | 1.12x | 2185 MB/s | 1.08x |
+| enwik9 | 1246 MB/s | 1.29x | 967 MB/s | 1.00x |
+| silesia.tar | 1433 MB/s | 1.12x | 1203 MB/s | 0.94x |
+| enwik10 | 1284 MB/s | 1.32x | 1010 MB/s | 1.04x |
+
+### Decompression without assembly (single goroutine)
+
+| File | vs Snappy | S2 throughput |
+|------|-----------|---------------|
+| consensus.db.10gb.s2 | 1.84x | 2289.8 MB/s |
+| 10gb.tar.s2 | 1.30x | 867.07 MB/s |
+| rawstudio-mint14.tar.s2 | 1.66x | 1329.65 MB/s |
+| github-june-2days-2019.json.s2 | 2.36x | 1831.59 MB/s |
+| github-ranks-backup.bin.s2 | 1.73x | 1390.7 MB/s |
+| enwik9.s2 | 1.67x | 681.53 MB/s |
+| adresser.json.s2 | 3.41x | 4230.53 MB/s |
+| silesia.tar.s2 | 1.52x | 811.58 MB/s |
+
+### Concurrent stream decompression scaling
+
+AMD Ryzen 3950X, 16 cores. Best of 3 runs with `s2d -bench=3`:
+
+| Input | 1 CPU | 2 CPU | 4 CPU | 8 CPU | 16 CPU |
+|-------|-------|-------|-------|-------|--------|
+| enwik10.snappy | 1098.6 MB/s | 1819.8 MB/s | 3625.6 MB/s | 6910.6 MB/s | 10818.2 MB/s |
+| enwik10.s2 | 1303.5 MB/s | 2606.1 MB/s | 4847.9 MB/s | 8878.4 MB/s | 9592.1 MB/s |
+| sofia-air-quality-dataset.tar.snappy | 1302.0 MB/s | 2165.0 MB/s | 4244.5 MB/s | 8241.0 MB/s | 12920.5 MB/s |
+| sofia-air-quality-dataset.tar.s2 | 1399.2 MB/s | 2463.2 MB/s | 5196.5 MB/s | 9639.8 MB/s | 11439.5 MB/s |
+| sofia-air-quality-dataset.tar.s2 (no asm) | 837.5 MB/s | 1652.6 MB/s | 3183.6 MB/s | 5945.0 MB/s | 9620.7 MB/s |
+
+### Mixed content block compression
+
+53,927 files from `webdevdata.org-2015-01-07-subset`, 4,014,735,833 bytes total. Single goroutine, AMD64 assembly:
+
+| Encoder | Input | Output | Reduction | MB/s |
+|---------|-------|--------|-----------|------|
+| S2 | 4014735833 | 1059723369 | 73.60% | **936.73** |
+| S2 Better | 4014735833 | 961580539 | 76.05% | 451.10 |
+| S2 Best | 4014735833 | 899182886 | **77.60%** | 46.84 |
+| Snappy | 4014735833 | 1128706759 | 71.89% | 790.15 |
+| S2, Snappy Output | 4014735833 | 1093823291 | 72.75% | 936.60 |
+| LZ4 | 4014735833 | 1063768713 | 73.50% | 452.02 |
+
+For reference, other Go compressors on the same dataset:
+
+| Encoder | Input | Output | Reduction | MB/s |
+|---------|-------|--------|-----------|------|
+| Zstd Fastest (Go) | 4014735833 | 794608518 | 80.21% | 236.04 |
+| Zstd Best (Go) | 4014735833 | 704603356 | 82.45% | 35.63 |
+| Deflate (Go) l1 | 4014735833 | 871294239 | 78.30% | 214.04 |
+| Deflate (Go) l9 | 4014735833 | 730389060 | 81.81% | 41.17 |
+
+### Standard block compression (parallel, 16 goroutines, AMD64 assembly)
+
+| File | Snappy size | S2 size | Snappy speed | S2 speed | Snappy dec | S2 dec |
+|------|-------------|---------|--------------|----------|------------|--------|
+| html | 22843 | 20868 | 16246 MB/s | 18617 MB/s | 40972 MB/s | 49263 MB/s |
+| urls.10K | 335492 | 286541 | 7943 MB/s | 10201 MB/s | 22523 MB/s | 26484 MB/s |
+| fireworks.jpeg | 123034 | 123100 | 349544 MB/s | 303228 MB/s | 718321 MB/s | 827552 MB/s |
+| paper-100k.pdf | 85304 | 84202 | 167546 MB/s | 112988 MB/s | 326905 MB/s | 291944 MB/s |
+| html_x_4 | 92234 | 20870 | 15194 MB/s | 54457 MB/s | 30843 MB/s | 32217 MB/s |
+| alice29.txt | 88034 | 85934 | 5936 MB/s | 6540 MB/s | 12882 MB/s | 20044 MB/s |
+| geo.protodata | 23335 | 18606 | 21220 MB/s | 25432 MB/s | 56271 MB/s | 62540 MB/s |
+
+### Best compression mode (16 cores, AMD64)
+
+```
+enwik10:
+  Default... 10000000000 -> 4759950115 [47.60%]; 1.03s,  9263.0 MB/s
+  Better...  10000000000 -> 4084706676 [40.85%]; 2.16s,  4415.4 MB/s
+  Best...    10000000000 -> 3615520079 [36.16%]; 42.26s,  225.7 MB/s
+
+github-june-2days-2019.json:
+  Default... 6273951764 -> 1041700255 [16.60%]; 431ms, 13882.3 MB/s
+  Better...  6273951764 ->  945841238 [15.08%]; 547ms, 10938.4 MB/s
+  Best...    6273951764 ->  826392576 [13.17%]; 9.455s,  632.8 MB/s
+
+nyc-taxi-data-10M.csv:
+  Default... 3325605752 -> 1093516949 [32.88%]; 324ms,  9788.7 MB/s
+  Better...  3325605752 ->  885394158 [26.62%]; 491ms,  6459.4 MB/s
+  Best...    3325605752 ->  773681257 [23.26%]; 8.29s,   412.0 MB/s
+
+10gb.tar:
+  Default... 10065157632 -> 5915541066 [58.77%]; 1.028s, 9337.4 MB/s
+  Better...  10065157632 -> 5453844650 [54.19%]; 1.597s, 4862.7 MB/s
+  Best...    10065157632 -> 5192495021 [51.59%]; 32.78s,  308.2 MB/s
+```
+
+  </Tab>
+  <Tab title="gzhttp">
+
+## gzhttp transport benchmarks
+
+### HTTP transport: gzhttp vs stdlib
+
+Benchmark for decompressing an approximate 127 KB JSON payload. Includes HTTP request serving, parsing, and decompression.
+
+```
+Single core:
+BenchmarkTransport/gzhttp-32    1995   609791 ns/op  214.14 MB/s  10129 B/op  73 allocs/op
+BenchmarkTransport/stdlib-32    1567   772161 ns/op  169.11 MB/s  53950 B/op  99 allocs/op
+BenchmarkTransport/zstd-32      4579   238503 ns/op  547.51 MB/s   5775 B/op  69 allocs/op
+
+Multi core:
+BenchmarkTransport/gzhttp-par-32  29113  36802 ns/op  3548.27 MB/s  11061 B/op  73 allocs/op
+BenchmarkTransport/stdlib-par-32  16114  66442 ns/op  1965.38 MB/s  54971 B/op  99 allocs/op
+BenchmarkTransport/zstd-par-32    90177  13110 ns/op  9960.83 MB/s   5361 B/op  67 allocs/op
+```
+
+<Tip>
+The zstd transport is the fastest option at both single and multi-core workloads, delivering nearly 10 GB/s throughput with parallel requests.
+</Tip>
+
+### gzip vs zstd server handler
+
+Single-threaded server handler performance across 2 KB, 20 KB, and 100 KB payloads:
+
+```
+BenchmarkGzipHandler_S2k    137.22 MB/s   3532 B/op  15 allocs/op
+BenchmarkZstdHandler_S2k    219.21 MB/s   1936 B/op  12 allocs/op  (1.6x faster, 45% less memory)
+
+BenchmarkGzipHandler_S20k   306.91 MB/s  18616 B/op  18 allocs/op
+BenchmarkZstdHandler_S20k   434.05 MB/s   7595 B/op  12 allocs/op  (1.4x faster, 59% less memory)
+
+BenchmarkGzipHandler_S100k  198.96 MB/s  66937 B/op  20 allocs/op
+BenchmarkZstdHandler_S100k  368.70 MB/s  63021 B/op  16 allocs/op  (1.9x faster)
+
+Parallel:
+BenchmarkGzipHandler_P2k    997.01 MB/s   3148 B/op  15 allocs/op
+BenchmarkZstdHandler_P2k   1440.12 MB/s   1985 B/op  12 allocs/op  (1.4x faster)
+
+BenchmarkGzipHandler_P20k  2129.70 MB/s  17572 B/op  18 allocs/op
+BenchmarkZstdHandler_P20k  2928.82 MB/s   7498 B/op  12 allocs/op  (1.4x faster)
+
+BenchmarkGzipHandler_P100k 1678.72 MB/s  67316 B/op  20 allocs/op
+BenchmarkZstdHandler_P100k 2392.23 MB/s  61122 B/op  16 allocs/op  (1.4x faster)
+```
+
+### gzhttp vs nytimes/gziphandler
+
+Speed comparison against the upstream `nytimes/gziphandler` with default settings across 2 KB, 20 KB, and 100 KB payloads:
+
+```
+benchmark                      old ns/op  new ns/op  delta
+BenchmarkGzipHandler_S2k-32    51302      23679      -53.84%
+BenchmarkGzipHandler_S20k-32   301426     156331     -48.14%
+BenchmarkGzipHandler_S100k-32  1546203    818981     -47.03%
+BenchmarkGzipHandler_P2k-32    3973       1522       -61.69%
+BenchmarkGzipHandler_P20k-32   20319      9397       -53.75%
+BenchmarkGzipHandler_P100k-32  96079      46361      -51.75%
+
+benchmark                      old MB/s  new MB/s  speedup
+BenchmarkGzipHandler_S2k-32    39.92     86.49     2.17x
+BenchmarkGzipHandler_S20k-32   67.94     131.00    1.93x
+BenchmarkGzipHandler_S100k-32  66.23     125.03    1.89x
+BenchmarkGzipHandler_P2k-32    515.44    1345.31   2.61x
+BenchmarkGzipHandler_P20k-32   1007.92   2179.47   2.16x
+BenchmarkGzipHandler_P100k-32  1065.79   2208.75   2.07x
+
+benchmark                      old allocs  new allocs  delta
+BenchmarkGzipHandler_S2k-32    22          16          -27.27%
+BenchmarkGzipHandler_S20k-32   25          19          -24.00%
+BenchmarkGzipHandler_S100k-32  28          21          -25.00%
+
+benchmark                      old bytes  new bytes  delta
+BenchmarkGzipHandler_S2k-32    8836       2980       -66.27%
+BenchmarkGzipHandler_S20k-32   69034      20562      -70.21%
+BenchmarkGzipHandler_S100k-32  356582     86682      -75.69%
+```
+
+  </Tab>
+</Tabs>

@@ -1,0 +1,254 @@
+---
+title: "Compression Dictionaries"
+description: "Use dictionaries to dramatically improve compression ratios on similar or repetitive data such as logs, JSON records, and structured payloads."
+---
+
+Dictionaries give the compressor a head start by pre-loading known patterns before it sees the first byte of your actual data. This is most useful when you compress many small messages that share common structure — API responses, log lines, protocol buffers, or any domain-specific format.
+
+Without a dictionary, a compressor must "learn" recurring patterns from the data itself. For short inputs that learning phase may never complete, leaving significant compression gains on the table. A good dictionary encodes that structure upfront.
+
+<Note>
+Dictionary gains are most pronounced on the first few kilobytes of a block. For large, standalone files the benefit is smaller. Focus on use cases where individual payloads are under ~64 KB.
+</Note>
+
+## zstd dictionaries
+
+### Building a dictionary
+
+You can build a dictionary in two ways: using the `dict` package programmatically, or using the `zstd --train` command-line tool on a set of sample files.
+
+**Using the `dict` package**
+
+Collect representative sample data — at least a few dozen samples, each truncated to about 32 KB. Then call `BuildZstdDict`:
+
+```go
+import (
+    "github.com/klauspost/compress/dict"
+    "github.com/klauspost/compress/zstd"
+)
+
+func buildDictionary(samples [][]byte) ([]byte, error) {
+    return dict.BuildZstdDict(samples, dict.Options{
+        HashBytes:      6,
+        MaxDictSize:    114688, // 112 KB default
+        ZstdDictID:     0,      // 0 = random ID
+        ZstdDictCompat: false,
+        ZstdLevel:      zstd.SpeedBestCompression,
+    })
+}
+```
+
+The returned `[]byte` is a standard Zstandard dictionary you can write to disk and ship alongside your application.
+
+**Using the `zstd` CLI**
+
+Place your sample files in a directory and run:
+
+```bash
+zstd --train samples/* -o dictionary.bin
+```
+
+To verify it works:
+
+```bash
+zstd -D dictionary.bin input.json -o input.json.zst
+```
+
+### Using a dictionary with the encoder
+
+Load the dictionary bytes (from disk or an embedded asset) and pass them to `NewWriter` via `WithEncoderDict`:
+
+```go
+import (
+    "os"
+    "github.com/klauspost/compress/zstd"
+)
+
+func newDictEncoder(w io.Writer, dictPath string) (*zstd.Encoder, error) {
+    dictBytes, err := os.ReadFile(dictPath)
+    if err != nil {
+        return nil, err
+    }
+    return zstd.NewWriter(w, zstd.WithEncoderDict(dictBytes))
+}
+```
+
+Only one dictionary can be active on an encoder at a time. The encoder will use it even if it doesn't improve compression, so always validate that your dictionary is well-matched to your data.
+
+<Warning>
+There is a fixed startup performance penalty when compressing with a dictionary. Benchmark your specific workload before deploying dictionary compression in a latency-sensitive path.
+</Warning>
+
+### Using a dictionary with the decoder
+
+Decoders accept multiple dictionaries at once. The correct one is selected automatically based on the dictionary ID embedded in each compressed frame:
+
+```go
+import "github.com/klauspost/compress/zstd"
+
+func newDictDecoder(dicts ...[]byte) (*zstd.Decoder, error) {
+    return zstd.NewReader(nil, zstd.WithDecoderDicts(dicts...))
+}
+```
+
+A re-used `Decoder` retains all registered dictionaries. When you register multiple dictionaries with the same ID, the last one wins.
+
+### Full encode/decode example
+
+```go
+package main
+
+import (
+    "bytes"
+    "fmt"
+    "os"
+
+    "github.com/klauspost/compress/zstd"
+)
+
+func main() {
+    dictBytes, _ := os.ReadFile("dictionary.bin")
+    input := []byte(`{"user":"alice","action":"login","ts":1700000000}`)
+
+    // Encode
+    var buf bytes.Buffer
+    enc, _ := zstd.NewWriter(&buf, zstd.WithEncoderDict(dictBytes))
+    enc.Write(input)
+    enc.Close()
+
+    // Decode
+    dec, _ := zstd.NewReader(nil, zstd.WithDecoderDicts(dictBytes))
+    defer dec.Close()
+    result, _ := dec.DecodeAll(buf.Bytes(), nil)
+
+    fmt.Println(string(result))
+}
+```
+
+### Dictionary format and compatibility
+
+Dictionaries produced by the `dict` package and the reference `zstd --train` tool are both standard Zstandard dictionaries (magic `0xEC30A437`). Any conforming Zstandard decoder — including C implementations — can decompress content compressed with these dictionaries, provided it has the same dictionary bytes.
+
+The `dict` package also supports `ZstdCompat: true` to generate dictionaries compatible with Zstandard v1.5.5 and earlier.
+
+---
+
+## S2 dictionaries
+
+<Note>
+S2 dictionary support is at an early implementation stage with no assembly for encoding or decoding. Performance improvements are expected in future releases.
+</Note>
+
+S2 dictionaries work differently from zstd: the dictionary is only applied to the **first 64 KB** of each block, which limits any negative speed impact on larger payloads. The same dictionary must be used for both encoding and decoding — S2 does not embed a dictionary ID, so mismatches will silently produce corrupted output.
+
+Blocks compressed **without** a dictionary can be decompressed seamlessly **with** one, making it possible to introduce dictionary compression incrementally.
+
+### Creating an S2 dictionary from a sample file
+
+If your data is highly uniform, a single sample file is often sufficient:
+
+```go
+import (
+    "os"
+    "github.com/klauspost/compress/s2"
+)
+
+func makeDictFromSample(samplePath string) (*s2.Dict, error) {
+    sample, err := os.ReadFile(samplePath)
+    if err != nil {
+        return nil, err
+    }
+    // Optionally provide a common prefix to anchor the dictionary.
+    return s2.MakeDict(sample, nil), nil
+}
+```
+
+### Creating an S2 dictionary from a zstd dictionary
+
+If you already have a zstd dictionary trained on your data, you can convert it:
+
+```go
+import (
+    "github.com/klauspost/compress/s2"
+    "github.com/klauspost/compress/zstd"
+)
+
+func zstdDictToS2(zdictBytes []byte) (*s2.Dict, error) {
+    insp, err := zstd.InspectDictionary(zdictBytes)
+    if err != nil {
+        return nil, err
+    }
+    // MakeDict accepts an optional common prefix to search for in the content.
+    return s2.MakeDict(insp.Content(), nil), nil
+}
+```
+
+### Encoding and decoding with an S2 dictionary
+
+```go
+// Encode a block with the dictionary.
+encoded := dict.Encode(nil, payload)
+
+// Decode a block with the dictionary.
+decoded, err := dict.Decode(nil, encoded)
+```
+
+To persist and reload the dictionary:
+
+```go
+// Save
+b := dict.Bytes()
+os.WriteFile("my.s2dict", b, 0644)
+
+// Load later
+raw, _ := os.ReadFile("my.s2dict")
+dict, err := s2.NewDict(raw)
+```
+
+---
+
+## Using the `dict` builder tool
+
+The `builddict` CLI wraps the `dict` package for use in build pipelines:
+
+```bash
+go install github.com/klauspost/compress/dict/cmd/builddict@latest
+```
+
+Basic usage — point it at a directory of samples:
+
+```bash
+builddict samples/
+```
+
+This writes `dictionary.bin` to the current directory in Zstandard format. Key options:
+
+| Flag       | Default    | Description                                         |
+|------------|------------|-----------------------------------------------------|
+| `-format`  | `zstd`     | Output format: `zstd`, `s2`, or `raw`               |
+| `-len`     | `114688`   | Maximum output dictionary size in bytes             |
+| `-max`     | `32768`    | Max bytes to index per sample file                  |
+| `-hash`    | `6`        | Minimum match length (4–8); lower = more patterns   |
+| `-dictID`  | `0`        | Zstd dictionary ID; 0 generates a random ID         |
+| `-zlevel`  | `0` (SpeedBestCompression) | Zstd encoder level used when building (0–4)  |
+| `-zcompat` | `true`     | Produce a dictionary compatible with zstd ≤ 1.5.5   |
+| `-o`       | `dictionary.bin` | Output file path                              |
+
+---
+
+## Dictionary size trade-offs
+
+<AccordionGroup>
+  <Accordion title="How large should my dictionary be?">
+    The default of 112 KB (`114688` bytes) is a good starting point. Larger dictionaries cover more patterns but add memory overhead for every encoder and decoder instance. For most use cases, anything between 32 KB and 112 KB gives diminishing returns beyond the first 64 KB of a compressed block.
+  </Accordion>
+  <Accordion title="How many samples do I need to train a good dictionary?">
+    More is better, but beyond a few hundred representative samples the gains plateau. Avoid duplicates — they skew the frequency analysis. Only the first ~32 KB of each sample is indexed by default, so truncating long files before feeding them to the builder is fine.
+  </Accordion>
+  <Accordion title="What happens if I use the wrong dictionary to decompress?">
+    With zstd, the dictionary ID is embedded in the frame. If the decoder doesn't have a matching dictionary it will return an error. With S2, no ID is stored — decompression will silently succeed but produce garbage output. Always verify your S2 dictionary management carefully.
+  </Accordion>
+  <Accordion title="Can I update my dictionary without breaking existing compressed data?">
+    Yes, but you must keep old dictionaries around. For zstd, register all historical dictionaries with `WithDecoderDicts`; the correct one is selected by ID. For S2, you must manage versioning yourself and know which dictionary was used to compress each block.
+  </Accordion>
+</AccordionGroup>
